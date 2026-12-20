@@ -24,6 +24,7 @@ name: Voxt Windows Release
 on:
   push:
     tags: ["voxt-win-v*"]
+    branches: [voxt-win-ci-test]
   workflow_dispatch:
     inputs:
       publish:
