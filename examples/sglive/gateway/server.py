@@ -17,6 +17,7 @@ import wave
 from array import array
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -164,6 +165,8 @@ BAR_MODULE = "gateway.bar_macos" if sys.platform == "darwin" else "gateway.bar_w
 BAR_PACKAGES = {"darwin": ("AppKit", "Quartz"), "win32": ("tkinter",)}
 # Start the first screenshot step while the router decides; it acts only if the route is "look".
 SPECULATE = os.environ.get("SPECULATE") == "1"
+MAX_REQUEST_ID_CHARACTERS = 64
+REQUEST_ID: ContextVar[str | None] = ContextVar("REQUEST_ID", default=None)
 
 
 def only_vocabulary(text: str) -> bool:
@@ -271,6 +274,10 @@ class Gateway:
         self.partials = AsrPartials(self, self.listen_ahead) if LISTEN_AHEAD else None
 
     async def broadcast(self, event: dict) -> None:
+        request_id = REQUEST_ID.get()
+        # Note (Jiaxin Deng): a stop can end several requests, so it names none of them.
+        if request_id is not None and event["type"] != "stopped":
+            event = {"request": request_id, **event}
         if MACOS and self.bar and not self.bar_is_available():
             if self.bar_cleanup is None:
                 self.bar_cleanup = asyncio.create_task(self.close_bar())
@@ -770,7 +777,14 @@ class Gateway:
         ):
             self.executor.may_act.set()
 
-    def start_text(self, text: str, received: float) -> None:
+    def start_text(
+        self, text: str, received: float, request_id: str | None = None
+    ) -> None:
+        if (
+            not isinstance(request_id, str)
+            or not 0 < len(request_id) <= MAX_REQUEST_ID_CHARACTERS
+        ):
+            request_id = None
         self.cancel_pending = False
         self.hold()
         self.carried = self.pending_audio = b""
@@ -784,9 +798,20 @@ class Gateway:
         self.pending_text = text
         self.pending = asyncio.create_task(
             self.handle_utterance(
-                text, received, final, question_id=self.current_question_id()
+                text,
+                received,
+                final,
+                question_id=self.current_question_id(),
+                request_id=request_id,
             )
         )
+        if request_id is not None:
+            # Note (Jiaxin Deng): a request cancelled before its first step never runs a finally of its own.
+            self.pending.add_done_callback(
+                lambda _: asyncio.create_task(
+                    self.broadcast({"type": "ended", "request": request_id})
+                )
+            )
 
     def make_executor(
         self, vision: bool, emit: Emit, confirm: Confirm | None = None
@@ -863,7 +888,9 @@ class Gateway:
         carried_bytes: int = 0,
         *,
         question_id: int | None = None,
+        request_id: str | None = None,
     ) -> None:
+        REQUEST_ID.set(request_id)
         try:
             if isinstance(utterance, bytes):
                 await self.broadcast({"type": "phase", "phase": "recognizing"})
@@ -1405,7 +1432,14 @@ class Gateway:
             )
         except Exception as exc:
             self.front = None
-            await self.broadcast({"type": "error", "message": f"front closed: {exc}"})
+            # Note (Jiaxin Deng): a request that replaces a task can find the front closed; that is not the request's error.
+            token = REQUEST_ID.set(None)
+            try:
+                await self.broadcast(
+                    {"type": "error", "message": f"front closed: {exc}"}
+                )
+            finally:
+                REQUEST_ID.reset(token)
 
     async def close_front(self) -> None:
         if self.front_task:
@@ -1706,8 +1740,11 @@ async def client_socket(socket: WebSocket) -> None:
         await socket.close(code=DUPLICATE_PAGE)
         return
     gateway.desktop_connected = DESKTOP
+    composing = False
     try:
         await socket.accept()
+        ready = {"type": "ready", "screen": "desktop" if DESKTOP else "browser"}
+        await socket.send_text(json.dumps(ready))
         gateway.clients.add(socket)
         if DESKTOP:
             gateway.desktop_ending = False
@@ -1754,7 +1791,10 @@ async def client_socket(socket: WebSocket) -> None:
                 elif event["type"] == "question_response":
                     await gateway.answer_question(event.get("id"), event.get("text"))
                 elif event["type"] == "text":
-                    gateway.start_text(event["text"], received)
+                    gateway.start_text(event["text"], received, event.get("id"))
+                elif event["type"] == "composing":
+                    composing = event.get("on") is True
+                    gateway.set_composing(composing)
                 elif event["type"] == "hello":
                     pid = event.get("pid")
                     gateway.client_process_id = pid if type(pid) is int else None
@@ -1764,6 +1804,9 @@ async def client_socket(socket: WebSocket) -> None:
         pass
     finally:
         gateway.clients.discard(socket)
+        if composing and not DESKTOP:
+            # Note (Jiaxin Deng): the task outlives this client, which can no longer say that the user is done.
+            gateway.set_composing(False)
         if not gateway.clients:
             gateway.client_process_id = None
         else:
