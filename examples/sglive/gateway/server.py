@@ -185,11 +185,15 @@ MAX_REQUEST_ID_CHARACTERS = 64
 REQUEST_ID: ContextVar[str | None] = ContextVar("REQUEST_ID", default=None)
 
 
+# The words of Playwright and of the two desktop backends for a key they do not have.
+UNKNOWN_KEY = re.compile(r"unknown (key|macos shortcut)", re.IGNORECASE)
+
+
 def error_code(error: Exception) -> str:
     """What failed, for a client that shows its own words instead of the message."""
     if isinstance(error, (httpx.HTTPError, anthropic.APIError)):
         return "model"
-    elif isinstance(error, PlaywrightError):
+    elif isinstance(error, PlaywrightError) and not UNKNOWN_KEY.search(str(error)):
         return "screen"
     else:
         return "internal"
@@ -1017,10 +1021,14 @@ class Gateway:
             await self.commit_transcript(text, partial)
             if pending.done() or pending is not self.pending_confirm:
                 return
-            # Note (Jiaxin Deng): routing an unclear reply such as "不可以" as a new request could submit anyway, so
-            # anything but a plain yes only declines.
-            pending.set_result(bool(YES_WORDS.fullmatch(text)))
-            return
+            if REQUEST_ID.get() is None:
+                # Note (Jiaxin Deng): routing an unclear reply such as "不可以" as a new request could submit anyway, so
+                # anything but a plain yes only declines.
+                pending.set_result(bool(YES_WORDS.fullmatch(text)))
+                return
+            # Note (Jiaxin Deng): a client that names its requests answers with confirm. The open action may belong to
+            # another client, so its words only decline and then run as a request.
+            pending.set_result(False)
         if question_id is not None or self.pending_question is not None:
             pending = self.pending_question
             if pending is None or not self.owns_question(question_id, pending):
