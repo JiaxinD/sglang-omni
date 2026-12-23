@@ -7,6 +7,7 @@ import re
 
 import httpx
 from gateway.executor import (
+    CLIENT,
     COMPUTER,
     DESKTOP,
     MACOS,
@@ -105,7 +106,7 @@ def router_tools(desktop: bool, macos: bool) -> list[dict]:
 
 
 ROUTER_PROMPT = router_prompt(DESKTOP)
-ROUTER_TOOLS = router_tools(DESKTOP, MACOS)
+ROUTER_TOOLS = router_tools(DESKTOP, MACOS or CLIENT)
 
 EXPLICIT_CLICK_COUNT = os.environ.get("EXPLICIT_CLICK_COUNT") == "1"
 CLICK_COUNT_TOOL = tool(
@@ -191,7 +192,7 @@ ENGLISH_WINDOWS_APPS: dict[str, str] = {
 
 
 def shortcut_key(letter: str) -> str:
-    if MACOS:
+    if MACOS or CLIENT:
         return f"Command+{letter}"
     elif not DESKTOP:
         return f"ControlOrMeta+{letter}"
@@ -256,8 +257,8 @@ TAB_NUMBERS: dict[str, int] = {
 
 def instant(text: str) -> dict[str, str | int] | None:
     phrase = text.strip().rstrip("。.!！ ")
-    chinese_apps = MACOS_APPS if MACOS else WINDOWS_APPS
-    english_apps = ENGLISH_MACOS_APPS if MACOS else ENGLISH_WINDOWS_APPS
+    chinese_apps = MACOS_APPS if MACOS or CLIENT else WINDOWS_APPS
+    english_apps = ENGLISH_MACOS_APPS if MACOS or CLIENT else ENGLISH_WINDOWS_APPS
     if phrase in ("撤销", "撤销一下") or ENGLISH_UNDO.match(phrase):
         return {"action": "press_key", "key": shortcut_key("z")}
     elif phrase == "全选" or ENGLISH_SELECT_ALL.match(phrase):

@@ -29,6 +29,7 @@ from fastapi.responses import FileResponse, Response
 from gateway.bar import BarProcess
 from gateway.config import settings
 from gateway.executor import (
+    CLIENT,
     DESKTOP,
     IGNORED,
     MACOS,
@@ -37,11 +38,14 @@ from gateway.executor import (
     Emit,
     Executor,
     Tabs,
+    Unanswered,
+    client_result,
     released_on_cancel,
 )
 from gateway.listen_ahead import LISTEN_AHEAD, AsrPartials, ListenAhead
 from gateway.memory import EventKind, SessionMemory
 from gateway.native_client import NativeDesktopClient
+from gateway.remote import MAX_APP_CHARACTERS, ClientScreen
 from gateway.router import (
     ENGLISH_NEWLINE,
     ENGLISH_SELECT_ALL,
@@ -58,6 +62,8 @@ from playwright.async_api import async_playwright
 if MACOS:
     from gateway.macos import DesktopPage
     from gateway.macos_input import InputMonitor
+elif CLIENT:
+    pass
 elif DESKTOP and sys.platform == "win32":
     from gateway.desktop import DesktopPage, on_physical_input
 elif DESKTOP:
@@ -772,13 +778,17 @@ class Gateway:
             # Note (Jiaxin Deng): new sound used to drop an utterance still being transcribed or routed, so a sentence
             # followed by a cough or a game sound was never heard. Its audio now leads the next utterance.
             # Speech meant for one window must not be typed into another.
-            moved = DESKTOP and self.tabs.page.foreground() != self.input_target
+            moved = (
+                DESKTOP
+                and not CLIENT
+                and self.tabs.page.foreground() != self.input_target
+            )
             keep = not moved and len(self.pending_audio) <= MAX_CARRIED_BYTES
             self.carried = self.pending_audio if keep else b""
             self.pending.cancel()
             self.pending = None
             self.pending_text = None
-        if DESKTOP:
+        if DESKTOP and not CLIENT:
             self.input_target = self.tabs.page.foreground()
             self.input_focus = (
                 self.tabs.page.focus(self.input_target) if MACOS else None
@@ -910,6 +920,8 @@ class Gateway:
     ) -> None:
         REQUEST_ID.set(request_id)
         try:
+            if CLIENT and not self.tabs.page.ready:
+                raise PlaywrightError("The connected client does not answer calls")
             if isinstance(utterance, bytes):
                 await self.broadcast({"type": "phase", "phase": "recognizing"})
             if carried_bytes:
@@ -1022,6 +1034,7 @@ class Gateway:
             # failed 3/7 that way.
             if (
                 SPECULATE
+                and not CLIENT
                 and instant(text) is None
                 and not (self.task and not self.task.done())
             ):
@@ -1234,8 +1247,22 @@ class Gateway:
         if not await self.executor.allowed(action, target, focus):
             return
         started = time.perf_counter()
+        result = {"status": "succeeded"}
         try:
-            if MACOS:
+            if CLIENT:
+                outcome, message = await self.act_on_client(action)
+                if outcome == "declined":
+                    await self.on_executor_event({"type": "declined", "action": action})
+                    return
+                elif outcome in ("stopped", "user_input"):
+                    return
+                elif outcome == "unchanged":
+                    result = {"status": "uncertain", "message": message}
+                elif outcome == "unsure":
+                    raise Unanswered(message)
+                elif outcome != "done":
+                    raise PlaywrightError(message)
+            elif MACOS:
                 if self.executor.stopped.is_set() or not self.executor.may_act.is_set():
                     return
                 await page.act(
@@ -1272,7 +1299,11 @@ class Gateway:
                     "model_ms": route_ms,
                     "exec_ms": (time.perf_counter() - started) * 1000,
                     "prompt_tokens": None,
-                    "status": "failed",
+                    "status": (
+                        "uncertain"
+                        if CLIENT and isinstance(exc, Unanswered)
+                        else "failed"
+                    ),
                     "message": str(exc)[:200],
                     "summary": self.summary(),
                 }
@@ -1287,7 +1318,7 @@ class Gateway:
                 "model_ms": route_ms,
                 "exec_ms": (time.perf_counter() - started) * 1000,
                 "prompt_tokens": None,
-                "status": "succeeded",
+                **result,
             }
         )
         # Fast actions already record their result in memory as an action.
@@ -1299,6 +1330,13 @@ class Gateway:
                 "dictation": self.dictating,
             }
         )
+
+    async def act_on_client(self, action: dict) -> tuple[str, str]:
+        outcome, message = client_result(await self.tabs.page.act(action))
+        if outcome == "user_spoke" and await self.executor.allowed(action, None):
+            # Note (Jiaxin Deng): nothing was done and nothing was planned from the screen, so once more is safe.
+            outcome, message = client_result(await self.tabs.page.act(action))
+        return outcome, message
 
     async def transcribe_carried(self, pcm: bytes, carried_bytes: int) -> str:
         # Note (Jiaxin Deng): joined to the sentence before it, "停" comes back as "打开下一关，停", which is no stop phrase, so
@@ -1595,6 +1633,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     else:
         pass
     warming = asyncio.create_task(warm_up(gateway, ASR_URL, VOCABULARY))
+    if CLIENT:
+        gateway.tabs = Tabs([ClientScreen(gateway.broadcast)])
+        try:
+            yield
+        finally:
+            warming.cancel()
+            await asyncio.gather(warming, return_exceptions=True)
+            await gateway.stop("shutdown")
+            await gateway.close_front()
+            await gateway.http.aclose()
+        return
     if DESKTOP:
         loop = asyncio.get_running_loop()
 
@@ -1762,8 +1811,8 @@ async def client_socket(socket: WebSocket) -> None:
     gateway.desktop_connected = DESKTOP
     try:
         await socket.accept()
-        ready = {"type": "ready", "screen": "desktop" if DESKTOP else "browser"}
-        await socket.send_text(json.dumps(ready))
+        screen = "client" if CLIENT else "desktop" if DESKTOP else "browser"
+        await socket.send_text(json.dumps({"type": "ready", "screen": screen}))
         gateway.clients.add(socket)
         if DESKTOP:
             gateway.desktop_ending = False
@@ -1810,6 +1859,10 @@ async def client_socket(socket: WebSocket) -> None:
                 elif event["type"] == "question_response":
                     await gateway.answer_question(event.get("id"), event.get("text"))
                 elif event["type"] == "text":
+                    if CLIENT:
+                        gateway.tabs.page.app = str(event.get("app") or "")[
+                            :MAX_APP_CHARACTERS
+                        ]
                     gateway.start_text(event["text"], received, event.get("id"))
                 elif event["type"] == "composing":
                     if event.get("on") is True:
@@ -1820,6 +1873,10 @@ async def client_socket(socket: WebSocket) -> None:
                 elif event["type"] == "hello":
                     pid = event.get("pid")
                     gateway.client_process_id = pid if type(pid) is int else None
+                    if CLIENT:
+                        gateway.tabs.page.ready = event.get("screen") is True
+                elif event["type"] == "call_result" and CLIENT:
+                    gateway.tabs.page.answer(event.get("call_id"), event.get("output"))
                 elif event["type"] == "goto" and not DESKTOP:
                     await gateway.tabs.page.goto(event["url"])
     except WebSocketDisconnect:
@@ -1846,6 +1903,8 @@ async def client_socket(socket: WebSocket) -> None:
             )
             await gateway.broadcast({"type": "session_state", "connected": False})
             gateway.set_composing(False)
+            if CLIENT:
+                gateway.tabs.page.ready = False
             gateway.desktop_connected = gateway.desktop_ending = False
         elif not gateway.clients:
             if gateway.dictating or gateway.pending_question is not None:

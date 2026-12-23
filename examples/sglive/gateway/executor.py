@@ -37,10 +37,13 @@ from playwright.async_api import BrowserContext, ElementHandle
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import JSHandle, Page, Request, async_playwright
 
-DESKTOP = settings.desktop
-MACOS = DESKTOP and sys.platform == "darwin"
-COMPUTER = "Mac" if MACOS else "Windows computer"
-SHORTCUTS = "Command+s, Command+w" if MACOS else "Control+s, Alt+F4"
+# Note (Jiaxin Deng): MACOS stays false with CLIENT, because the client touches the Mac and this process must not. Only
+# the words of the prompts and the names of the keys are those of a Mac.
+CLIENT = settings.client_screen
+DESKTOP = settings.desktop or CLIENT
+MACOS = DESKTOP and not CLIENT and sys.platform == "darwin"
+COMPUTER = "Mac" if MACOS or CLIENT else "Windows computer"
+SHORTCUTS = "Command+s, Command+w" if MACOS or CLIENT else "Control+s, Alt+F4"
 VIEWPORT = {"width": 1280, "height": 800}
 MAX_STEPS = settings.max_steps
 # How many steps in a row may be skipped because the screen changed under them, before the request is given up.
@@ -179,7 +182,7 @@ SYSTEM_PROMPT = (
         rules=LINE_RULES.replace("{coords}", GRID_COORDS),
         calls=CALLS_PER_STEP,
         computer=COMPUTER,
-        editor="TextEdit" if MACOS else "notepad",
+        editor="TextEdit" if MACOS or CLIENT else "notepad",
         shortcuts=SHORTCUTS,
     )
     .format(calls=CALLS_PER_STEP)
@@ -211,7 +214,7 @@ DESKTOP_PROMPT = (
     + BATCH_RULE
     + (
         "Use open_app to launch applications. Use Command for Mac shortcuts. "
-        if MACOS
+        if MACOS or CLIENT
         else "To open an application press the Win key, type its name and press Enter. "
     )
     + "Typing goes to the focused window. Call answer "
@@ -327,7 +330,7 @@ if DESKTOP:
             in ("type", "key", "scroll", "answer", "ignore")
         ],
     ]
-    if MACOS:
+    if MACOS or CLIENT:
         TOOLS.append(
             tool(
                 "open_app",
@@ -979,6 +982,34 @@ def same_target(a: dict, b: dict) -> bool:
 
 class Unanswered(PlaywrightError):
     """The app did not answer in time, so the action may have been done."""
+
+
+# Why the client did not act, when the reason is the user and not the screen.
+USER_REFUSALS = ("declined", "stopped", "user_input", "user_spoke")
+
+
+def client_result(output: dict) -> tuple[str, str]:
+    """What an act of the client came to, and a sentence about it.
+
+    done, unchanged, view_changed, failed and unsure are about the action. The other values say that the client refused it
+    for the user: declined, stopped, user_input and user_spoke.
+    """
+    result, reason = output.get("result"), output.get("reason")
+    message = str(output.get("message") or "")[:200]
+    if result == "done":
+        return (
+            ("done", "")
+            if output.get("change") == "seen"
+            else ("unchanged", "no change seen")
+        )
+    elif result == "refused" and reason in USER_REFUSALS:
+        return reason, message
+    elif result in ("refused", "failed"):
+        return "failed", message or "The client did not do it."
+    elif result == "view_changed":
+        return result, message or "The window, the focus or the target changed."
+    else:
+        return "unsure", message or "This may have been done."
 
 
 def same_action(a: dict, b: dict) -> bool:
@@ -1825,6 +1856,9 @@ class Executor:
         await self.may_act.wait()
         if self.stopped.is_set():
             return False
+        if CLIENT:
+            # Note (Jiaxin Deng): the client judges the risk, asks the user and checks the target.
+            return True
         hits = await self.page.action_hits(target, action) if MACOS else ()
         risky_hit = next(
             (entry for entry in hits if entry and RISKY.search(entry[1])), None
@@ -2217,6 +2251,8 @@ class Executor:
 
     async def run(self, task: str) -> str | None:
         """Runs until done, the step cap, or cancellation. The caller cancels this coroutine to interrupt."""
+        if CLIENT:
+            raise PlaywrightError("Reading the client's screen is not supported yet")
         dispatched = 0
         pattern: list[tuple[int, int, str | tuple]] = []
         click_context = None
