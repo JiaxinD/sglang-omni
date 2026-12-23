@@ -1,0 +1,33 @@
+name: sglive tests
+on:
+  push:
+    branches: ["citest/**"]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: examples/sglive
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: |
+          pip install -q playwright httpx fastapi "pydantic>=2.7" "uvicorn[standard]" websockets pillow anthropic pytest python-dotenv pyyaml
+          if [ "$RUNNER_OS" = Windows ]; then pip install -q pynput comtypes; fi
+          if [ "$RUNNER_OS" = macOS ]; then pip install -q pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-ApplicationServices pyobjc-framework-ScreenCaptureKit; fi
+          playwright install --with-deps chromium
+      - run: python -m pytest tests -q -W ignore --tb=short -p no:cacheprovider
