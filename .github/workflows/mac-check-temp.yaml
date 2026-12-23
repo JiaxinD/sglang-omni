@@ -1,0 +1,36 @@
+name: Temporary Mac check
+on:
+  push:
+    branches: [tmp-mac-check-5570]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: examples/sglive
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -q playwright httpx fastapi "pydantic>=2.7" "uvicorn[standard]" websockets pillow anthropic pytest numpy pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-ApplicationServices pyobjc-framework-ScreenCaptureKit
+      - name: Permissions
+        run: |
+          python -c "import ApplicationServices as A, Quartz as Q; print('accessibility', A.AXIsProcessTrusted(), 'screen', Q.CGPreflightScreenCaptureAccess())"
+      - name: Click check
+        if: always()
+        run: DESKTOP=1 python -m tests.mac_check
+      - name: Smoke test
+        if: always()
+        run: DESKTOP=1 python -m tests.macos_run
+      - name: Unit tests
+        if: always()
+        run: python -m pytest tests -q -p no:cacheprovider
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: /tmp/mac_*.*
