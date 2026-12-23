@@ -14,7 +14,12 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import httpx
 import pytest
-from gateway import executor, server
+from gateway import server
+from gateway.executor import executor, options
+from gateway.session import gateway as session_gateway
+from gateway.session import routing, speech
+from gateway.session.gateway import Gateway
+from patching import patch_all
 from PIL import Image
 from playwright.async_api import Error as PlaywrightError
 
@@ -79,14 +84,14 @@ class ModelServer:
 
 async def make_gateway(
     monkeypatch: pytest.MonkeyPatch, models: ModelServer, url: str = LOCAL
-) -> server.Gateway:
-    gateway = server.Gateway()
+) -> Gateway:
+    gateway = Gateway()
     await gateway.http.aclose()
     gateway.http = httpx.AsyncClient(transport=httpx.MockTransport(models.respond))
     gateway.broadcast = AsyncMock()
     monkeypatch.setattr(server, "gateway", gateway)
     for name in ("EXECUTOR_URL", "VISION_URL", "ASR_URL"):
-        monkeypatch.setattr(server, name, url)
+        patch_all(monkeypatch, "session", name, url)
     return gateway
 
 
@@ -156,11 +161,11 @@ def test_the_first_request_finds_its_prompts_cached_and_an_untouched_page(
             assert (len(models.routes), len(models.steps)) == (2, 2)
             upload = models.recordings[0]
             with wave.open(io.BytesIO(upload[upload.index(b"RIFF") :])) as wav:
-                assert wav.getnframes() == wav.getframerate() == server.MIC_RATE
+                assert wav.getnframes() == wav.getframerate() == speech.MIC_RATE
 
             models.step = "done ok\n"
             monkeypatch.setattr(
-                server, "route_request", AsyncMock(return_value={"action": "look"})
+                routing, "route_request", AsyncMock(return_value={"action": "look"})
             )
             gateway.start_text("Click the button", 0.0)
             await until(lambda: len(models.steps) == 3)
@@ -172,7 +177,7 @@ def test_the_first_request_finds_its_prompts_cached_and_an_untouched_page(
         assert first["messages"][0] == second["messages"][0] == user["messages"][0]
         assert image(first) != image(second)
         assert {Image.open(io.BytesIO(image(body))).size for body in models.steps} == {
-            tuple(executor.VIEWPORT.values())
+            tuple(options.VIEWPORT.values())
         }
 
     asyncio.run(run())
@@ -236,7 +241,7 @@ def test_the_warm_up_ends_before_listening_ahead_sends_a_partial(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], page: AsyncMock
 ) -> None:
     """The partial transcripts and drafts competed with the warm-up until the user stopped talking."""
-    monkeypatch.setattr(server, "LISTEN_AHEAD", True)
+    monkeypatch.setattr(session_gateway, "LISTEN_AHEAD", True)
 
     async def run() -> None:
         models = ModelServer()
@@ -289,7 +294,7 @@ def test_an_unreachable_model_server_is_only_reported(
         models = ModelServer()
         models.unreachable_host = unreachable_host
         gateway = await make_gateway(monkeypatch, models)
-        monkeypatch.setattr(server, "VISION_URL", vision_url)
+        monkeypatch.setattr(routing, "VISION_URL", vision_url)
         async with server.lifespan(server.app):
             assert "ConnectError" in await warm_up_line(capsys)
             assert (len(models.routes), len(models.steps)) == (routes, steps)
@@ -305,7 +310,7 @@ def test_a_reply_that_cannot_be_read_does_not_end_the_warm_up(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], page: AsyncMock
 ) -> None:
     """A malformed routing call left the executor cold, and prose in tools style left its second prompt unsent."""
-    monkeypatch.setattr(executor, "STYLE", "tools")
+    patch_all(monkeypatch, "executor", "STYLE", "tools")
 
     async def run() -> None:
         models = ModelServer()
@@ -351,7 +356,7 @@ def test_only_an_idle_server_of_ones_own_is_warmed(
 ) -> None:
     claude = MagicMock()
     monkeypatch.setattr(executor.anthropic, "AsyncAnthropic", claude)
-    monkeypatch.setattr(server, "VISION_MODEL", vision_model)
+    monkeypatch.setattr(routing, "VISION_MODEL", vision_model)
 
     async def run() -> None:
         models = ModelServer(loads)
@@ -370,9 +375,9 @@ def test_the_users_desktop_is_not_read_before_a_client_connects(
 ) -> None:
     """The README tells users to close private windows before they connect, not before they start the gateway."""
     desktop = MagicMock()
-    for module in (server, executor):
-        monkeypatch.setattr(module, "DESKTOP", True)
-        monkeypatch.setattr(module, "MACOS", False)
+    for module in ("session", "executor"):
+        patch_all(monkeypatch, module, "DESKTOP", True)
+        patch_all(monkeypatch, module, "MACOS", False)
     monkeypatch.setattr(server, "STATUS_BAR", False)
     monkeypatch.setattr(server, "DesktopPage", lambda: desktop, raising=False)
     monkeypatch.setattr(server, "on_physical_input", lambda notify: (), raising=False)
