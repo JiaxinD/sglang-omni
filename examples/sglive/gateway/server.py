@@ -53,6 +53,13 @@ from gateway.router import (
     route_request,
     shortcut_key,
 )
+from gateway.tts import (
+    InterruptedSpeech,
+    SpeechConfig,
+    SpeechSynthesizer,
+    format_interrupted_memory_entry,
+    speech_text_for_event,
+)
 from gateway.warmup import warm_up
 from playwright.async_api import async_playwright
 
@@ -74,6 +81,11 @@ VISION_URL = settings.vision_base_url
 VISION_REASONING = settings.vision_reasoning or None
 ASR_URL = settings.asr_base_url
 ASR_MODEL = settings.asr_model
+TTS_BASE_URL = settings.tts_base_url
+TTS_MODEL = settings.tts_model
+TTS_VOICE = settings.tts_voice
+TTS_REF_AUDIO = settings.tts_ref_audio
+TTS_REF_TEXT = settings.tts_ref_text
 FRONT_WS = settings.front_ws  # empty when the front is off
 # Comma-separated: one browser tab per URL.
 START_URL = settings.start_url or (ROOT / "testpage" / "form.html").as_uri()
@@ -273,6 +285,7 @@ class Gateway:
             recent_events=MEMORY_RECENT_EVENTS,
             budget_characters=MEMORY_BUDGET_CHARACTERS,
         )
+        self.tts: SpeechSynthesizer | None = self.build_tts()
         # Dictation mode: every utterance is typed as it was said, with no model in the way.
         self.dictating = False
         self.utterance_final: asyncio.Event | None = None
@@ -291,11 +304,35 @@ class Gateway:
         self.listen_ahead = ListenAhead(self) if LISTEN_AHEAD else None
         self.partials = AsrPartials(self, self.listen_ahead) if LISTEN_AHEAD else None
 
-    async def broadcast(self, event: dict) -> None:
+    def build_tts(self) -> SpeechSynthesizer | None:
+        if not TTS_BASE_URL:
+            return None
+        else:
+            return SpeechSynthesizer(
+                config=SpeechConfig(
+                    base_url=TTS_BASE_URL,
+                    model=TTS_MODEL,
+                    voice=TTS_VOICE,
+                    reference_audio=TTS_REF_AUDIO,
+                    reference_text=TTS_REF_TEXT,
+                ),
+                http_client=self.http,
+                broadcast=self.broadcast,
+                on_interrupted=self.record_tts_interruption,
+            )
+
+    def record_tts_interruption(self, interrupted: InterruptedSpeech) -> None:
+        self.memory.record(
+            EventKind.DIALOGUE, format_interrupted_memory_entry(interrupted)
+        )
+
+    async def broadcast(self, event: dict[str, object]) -> None:
         request_id = REQUEST_ID.get()
         # Note (Jiaxin Deng): a stop can end several requests, so it names none of them.
         if request_id is not None and event["type"] != "stopped":
             event = {"request": request_id, **event}
+        else:
+            pass
         if MACOS and self.bar and not self.bar_is_available():
             if self.bar_cleanup is None:
                 self.bar_cleanup = asyncio.create_task(self.close_bar())
@@ -309,12 +346,22 @@ class Gateway:
                     }
                 )
         text = json.dumps(event, ensure_ascii=False, default=str)
-        if event["type"] != "frame" and not DESKTOP:
+        if event["type"] not in ("frame", "tts_audio") and not DESKTOP:
             # Every session leaves a record, so a bad run can be diagnosed afterwards.
             with open(SESSION_LOG, "a", encoding="utf-8") as log:
                 log.write(f"{time.time():.3f} {text}\n")
-        if self.bar and event["type"] not in ("frame", "front_audio"):
+        else:
+            pass
+        if self.bar and event["type"] not in (
+            "frame",
+            "front_audio",
+            "tts_audio",
+            "tts_stop",
+            "tts_done",
+        ):
             self.bar.send(event)
+        else:
+            pass
         blocked: list[asyncio.Event] = []
         for client in list(self.clients):
             if event["type"] == "frame" and client in self.without_frames:
@@ -335,6 +382,15 @@ class Gateway:
         # Note (Sh-Gao): queue the event for every browser before yielding so concurrent broadcasts keep the same order.
         for writable in blocked:
             await writable.wait()
+        if self.tts is not None and self.clients and not self.speech:
+            spoken = speech_text_for_event(event)
+            if spoken is not None:
+                kind, speech_text = spoken
+                await self.tts.speak(speech_text, kind)
+            else:
+                pass
+        else:
+            pass
 
     def start_bar(self) -> None:
         args = [sys.executable, "-m", BAR_MODULE]
@@ -746,6 +802,15 @@ class Gateway:
         ]
         for task in interrupted:
             task.cancel()
+        if self.tts is not None:
+            await self.tts.cancel(
+                reason,
+                emit_stop=reason not in ("shutdown", "disconnect"),
+                record_interruption=reason
+                not in ("shutdown", "disconnect", "superseded"),
+            )
+        else:
+            pass
         await asyncio.gather(*interrupted, return_exceptions=True)
         # A follow-up request may be about the page that is still opening.
         if reason != "superseded" and self.executor and not DESKTOP:
@@ -1436,6 +1501,10 @@ class Gateway:
                     await self.broadcast(event)
                     if not self.speech:
                         return
+                if self.tts is not None:
+                    await self.tts.cancel("speech_started")
+                else:
+                    pass
                 await self.broadcast({"type": "speech_started"})
         elif not self.speech:
             self.preroll.append(pcm)
@@ -1622,12 +1691,17 @@ gateway = Gateway()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    if NATIVE_CLIENT and FRONT_WS:
+    if NATIVE_CLIENT and TTS_BASE_URL:
+        raise RuntimeError(
+            "Native audio playback is unsupported; leave --tts-base-url unset with --native-client."
+        )
+    elif NATIVE_CLIENT and FRONT_WS:
         raise RuntimeError(
             "Native audio playback is unsupported; use --front-ws off with --native-client."
         )
-    if gateway.http.is_closed:
+    elif gateway.http.is_closed:
         gateway.http = httpx.AsyncClient(timeout=60)
+        gateway.tts = gateway.build_tts()
     else:
         pass
     warming = asyncio.create_task(warm_up(gateway, ASR_URL, VOCABULARY))
@@ -1903,6 +1977,12 @@ async def client_socket(socket: WebSocket) -> None:
         elif not gateway.clients:
             if gateway.dictating or gateway.pending_question is not None:
                 await gateway.stop("disconnect")
+            elif gateway.tts is not None:
+                await gateway.tts.cancel(
+                    "disconnect", emit_stop=False, record_interruption=False
+                )
+            else:
+                pass
             # Note (Yanchuan Tang): the browser session outlives its clients, and what the last one said must not reach the next one's prompts.
             gateway.memory.reset()
             # Nor may its speech still being transcribed be carried into the next client's first utterance.
