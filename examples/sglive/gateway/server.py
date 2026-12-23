@@ -210,6 +210,7 @@ class Gateway:
         self.mic_pending = False
         self.native_controls_active = False
         self.composing = False
+        self.composing_clients: set[WebSocket] = set()
         # Note (Yanchuan Tang): the bar is a process of its own because a window needs the main thread, which runs the server.
         self.bar: BarProcess | None = None
         self.bar_cleanup: asyncio.Task | None = None
@@ -1740,7 +1741,6 @@ async def client_socket(socket: WebSocket) -> None:
         await socket.close(code=DUPLICATE_PAGE)
         return
     gateway.desktop_connected = DESKTOP
-    composing = False
     try:
         await socket.accept()
         ready = {"type": "ready", "screen": "desktop" if DESKTOP else "browser"}
@@ -1793,8 +1793,11 @@ async def client_socket(socket: WebSocket) -> None:
                 elif event["type"] == "text":
                     gateway.start_text(event["text"], received, event.get("id"))
                 elif event["type"] == "composing":
-                    composing = event.get("on") is True
-                    gateway.set_composing(composing)
+                    if event.get("on") is True:
+                        gateway.composing_clients.add(socket)
+                    else:
+                        gateway.composing_clients.discard(socket)
+                    gateway.set_composing(bool(gateway.composing_clients))
                 elif event["type"] == "hello":
                     pid = event.get("pid")
                     gateway.client_process_id = pid if type(pid) is int else None
@@ -1804,9 +1807,11 @@ async def client_socket(socket: WebSocket) -> None:
         pass
     finally:
         gateway.clients.discard(socket)
-        if composing and not DESKTOP:
-            # Note (Jiaxin Deng): the task outlives this client, which can no longer say that the user is done.
-            gateway.set_composing(False)
+        if socket in gateway.composing_clients:
+            gateway.composing_clients.remove(socket)
+            if not DESKTOP:
+                # Note (Jiaxin Deng): the task outlives this client, which can no longer say that the user is done.
+                gateway.set_composing(bool(gateway.composing_clients))
         if not gateway.clients:
             gateway.client_process_id = None
         else:

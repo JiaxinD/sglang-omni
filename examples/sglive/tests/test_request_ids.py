@@ -296,6 +296,33 @@ def test_composing_holds_the_task(
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("leaves", [False, True])
+def test_the_hold_lasts_until_no_client_composes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, leaves: bool
+) -> None:
+    async def run() -> None:
+        async with connected(monkeypatch, tmp_path) as (session, socket):
+            socket.send(text("work", "a"))
+            await until(lambda: socket.of("task"))
+            other = Socket()
+            serving = asyncio.create_task(server.client_socket(other))
+            for client in (socket, other):
+                client.send(composing(True))
+                await until(client.inbox.empty)
+            if not leaves:
+                other.send(composing(False))
+                await until(other.inbox.empty)
+            other.leave()
+            await asyncio.wait_for(serving, timeout=2)
+            session.steps.release()
+            await asyncio.sleep(0.02)
+            assert session.acted == []
+            socket.send(composing(False))
+            await until(lambda: session.acted == ["work"])
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("request_id", [None, "", "x" * 65, 7, ["a"]])
 def test_a_request_without_a_valid_id_gets_the_events_it_always_got(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request_id: object
