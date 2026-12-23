@@ -9,9 +9,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 from gateway import server
 from gateway.executor import Executor, Tabs
+from playwright.async_api import Error as PlaywrightError
 
 TYPE = {"action": "type", "text": "hello"}
 STOP = {"type": "stop"}
@@ -72,6 +74,7 @@ class Session:
         self.socket = Socket()
         self.steps = asyncio.Semaphore(0)
         self.acted: list[str] = []
+        self.failure: Exception = ValueError("no such model")
 
     async def route(self, http, url, model, words: str, *context) -> dict:
         if words == "route slowly":
@@ -81,7 +84,7 @@ class Session:
     async def run(self, agent: Executor, task: str) -> None:
         name = re.search(r'now says: "(\w+)', task)[1]
         if name == "fail":
-            raise ValueError("no such model")
+            raise self.failure
         if name == "ask":
             assert await agent.ask("Which day?") == "Friday"
         while name == "work":
@@ -284,6 +287,27 @@ def test_speech_that_interrupts_a_routed_text_names_it_before_it_ends(
                 if event.get("request") == "a"
             ]
             assert named[-2:] == [("ignored", "interrupted_by_speech"), ("ended", None)]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [
+        (httpx.ConnectError("refused"), "model"),
+        (PlaywrightError("Screen capture timed out"), "screen"),
+        (ValueError("no such route"), "internal"),
+    ],
+)
+def test_an_error_says_what_failed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: Exception, code: str
+) -> None:
+    async def run() -> None:
+        async with connected(monkeypatch, tmp_path) as (session, socket):
+            session.failure = failure
+            socket.send(text("fail", "a"))
+            await until(lambda: "a" in socket.ended())
+            assert [event["code"] for event in socket.of("error")] == [code]
 
     asyncio.run(run())
 

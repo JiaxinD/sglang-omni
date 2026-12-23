@@ -52,6 +52,7 @@ from gateway.router import (
     shortcut_key,
 )
 from gateway.warmup import warm_up
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
 if MACOS:
@@ -167,6 +168,16 @@ BAR_PACKAGES = {"darwin": ("AppKit", "Quartz"), "win32": ("tkinter",)}
 SPECULATE = os.environ.get("SPECULATE") == "1"
 MAX_REQUEST_ID_CHARACTERS = 64
 REQUEST_ID: ContextVar[str | None] = ContextVar("REQUEST_ID", default=None)
+
+
+def error_code(error: Exception) -> str:
+    """What failed, for a client that shows its own words instead of the message."""
+    if isinstance(error, (httpx.HTTPError, anthropic.APIError)):
+        return "model"
+    elif isinstance(error, PlaywrightError):
+        return "screen"
+    else:
+        return "internal"
 
 
 def only_vocabulary(text: str) -> bool:
@@ -926,6 +937,7 @@ class Gateway:
                 {
                     "type": "error",
                     "message": f"{type(exc).__name__}: {exc}",
+                    "code": error_code(exc),
                     "terminal": (
                         self.task is asyncio.current_task()
                         or self.task is None
