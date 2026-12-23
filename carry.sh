@@ -7,6 +7,8 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "Commit your changes first."; exit 1; }
+new=$(git ls-files --others --exclude-standard examples/sglive)
+[ -z "$new" ] || { echo "Move these untracked files away first, or they would be committed:"; echo "$new"; exit 1; }
 git fetch -q https://github.com/sgl-project/sglang-omni.git main
 main=$(git rev-parse FETCH_HEAD)
 move=${1:-$(git log -1 --diff-filter=D --format=%H "$main" -- examples/sglive/gateway/executor.py)}
