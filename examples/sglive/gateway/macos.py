@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -61,6 +61,8 @@ CHROMIUM_PREFIXES = (
 PAGE_WAIT_S = 3
 # Long enough for the gateway to read a stop that is already in its socket.
 READ_STOP_S = 0.001
+# Unlisted page text, images, and canvases outside any listed control.
+CONTENT_HIT_ROLES = ("AXStaticText", "AXImage")
 
 
 @dataclass(frozen=True)
@@ -563,6 +565,44 @@ class DesktopPage:
     @staticmethod
     def is_page(hit: tuple[AX.AXUIElementRef, str]) -> bool:
         return ax.attribute(hit[0], "AXRole") in ax.PAGE_ROLES
+
+    def hit_control(
+        self,
+        hit: tuple[AX.AXUIElementRef, str] | None,
+        controls: Sequence[ax.Control],
+    ) -> bool:
+        """Whether hit landed on one of controls, a matching live control, or page text/image outside any control."""
+        if hit is None or self.is_page(hit):
+            return False
+        else:
+            element, _ = hit
+        if any(
+            element == control["element"] or ax.contains(control["element"], element)
+            for control in controls
+            if control.get("element") is not None
+        ):
+            return True
+        else:
+            expected = {
+                (control["role"], control["name"].casefold()) for control in controls
+            }
+            hit_role = ax.attribute(element, "AXRole")
+            current = element
+            for _ in range(ax.MAX_DEPTH):
+                role = ax.attribute(current, "AXRole")
+                if role in ax.ROLES and (
+                    role in ax.PRESSED_ROLES or bool(ax.label(current))
+                ):
+                    return (ax.ROLES[role], ax.label(current).casefold()) in expected
+                elif role in ax.PAGE_ROLES:
+                    return hit_role in CONTENT_HIT_ROLES
+                else:
+                    current = ax.attribute(current, "AXParent")
+                    if current is None:
+                        return hit_role in CONTENT_HIT_ROLES
+                    else:
+                        pass
+            return False
 
     def same_hits(self, target: Target, before: tuple, after: tuple) -> bool:
         """In Chromium, a button and the text in it are the same target. A page and a control in it are not, and
