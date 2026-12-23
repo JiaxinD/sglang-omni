@@ -875,6 +875,19 @@ def test_windows_wheel_preserves_small_and_horizontal_scrolls(
         controller.scroll.assert_called_once_with(*expected)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows capture")
+def test_a_failed_windows_capture_is_a_screen_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    page = windows_desktop.DesktopPage.__new__(windows_desktop.DesktopPage)
+    monkeypatch.setattr(
+        windows_desktop.ImageGrab, "grab", Mock(side_effect=OSError("no screen"))
+    )
+    with pytest.raises(PlaywrightError, match="no screen") as failed:
+        asyncio.run(page.screenshot())
+    assert server.error_code(failed.value) == "screen"
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS physical input")
 @pytest.mark.parametrize(
     "pid,kind,target,acts",
@@ -889,14 +902,16 @@ def test_windows_wheel_preserves_small_and_horizontal_scrolls(
         ("77", "LeftMouseDown", 77, False),
     ],
 )
-def test_only_input_on_the_client_answers_a_confirmation(
+@pytest.mark.parametrize("asks", ["confirm_request", "assistant_message"])
+def test_only_input_on_the_client_answers_what_the_gateway_asks(
     monkeypatch: pytest.MonkeyPatch,
+    asks: str,
     pid: int | str | None,
     kind: str,
     target: int,
     acts: bool,
 ) -> None:
-    """Other input during the question stops the task, so a yes cannot act on what the user changed meanwhile."""
+    """Other input meanwhile stops the task, so a yes cannot act on what the user changed."""
     q = macos_input.Q
     monitor = macos_input.InputMonitor.__new__(macos_input.InputMonitor)
     monitor.generation = 0
@@ -927,11 +942,16 @@ def test_only_input_on_the_client_answers_a_confirmation(
         asked, finished = asyncio.Event(), asyncio.Event()
 
         async def record(event: dict) -> None:
-            if event["type"] == "confirm_request":
+            if event["type"] == asks:
                 asked.set()
-            elif event["type"] in ("action", "stopped"):
+            elif event["type"] in ("action", "done", "stopped"):
                 finished.set()
 
+        async def ask(agent: Executor, task: str) -> None:
+            page.actions.append(await agent.ask("Which day?"))
+            await agent.emit({"type": "done", "answer": ""})
+
+        monkeypatch.setattr(Executor, "run", ask)
         monkeypatch.setattr(gateway, "broadcast", record)
         monkeypatch.setattr(server, "gateway", gateway)
         monkeypatch.setattr(server, "DESKTOP", True)
@@ -942,7 +962,13 @@ def test_only_input_on_the_client_answers_a_confirmation(
         monkeypatch.setattr(
             server,
             "route_request",
-            AsyncMock(return_value={"action": "press_key", "key": "Command+w"}),
+            AsyncMock(
+                return_value=(
+                    {"action": "press_key", "key": "Command+w"}
+                    if asks == "confirm_request"
+                    else {"action": "look"}
+                )
+            ),
         )
 
         def send(**event) -> None:
@@ -956,7 +982,10 @@ def test_only_input_on_the_client_answers_a_confirmation(
         await asyncio.wait_for(asked.wait(), 1)
         monitor.receive(None, event_kind, None, None)
         await asyncio.sleep(0)
-        send(type="confirm", id=gateway.confirmation_id, ok=True)
+        if asks == "confirm_request":
+            send(type="confirm", id=gateway.confirmation_id, ok=True)
+        else:
+            send(type="question_response", id=gateway.question_id, text="press_key")
         await asyncio.wait_for(finished.wait(), 1)
         assert page.actions == (["press_key"] if acts else [])
         assert monitor.client_process_id is None
