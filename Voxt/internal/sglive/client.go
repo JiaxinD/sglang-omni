@@ -134,7 +134,11 @@ func (c *Client) SendText(ctx context.Context, id, text, app string) error {
 
 // CallResult answers the call callID, once.
 func (c *Client) CallResult(ctx context.Context, callID string, output any) error {
-	return c.write(ctx, map[string]any{"type": "call_result", "call_id": callID, "output": output})
+	message := map[string]any{"type": "call_result", "call_id": callID, "output": output}
+	if look, ok := output.(Look); ok {
+		message["image"] = look.JPEG
+	}
+	return c.write(ctx, message)
 }
 
 // Confirm answers the confirmation id (Ask.ID), so an answer to an earlier one
@@ -157,6 +161,11 @@ func (c *Client) Composing(ctx context.Context, on bool) error {
 // Stop stops everything, in any state.
 func (c *Client) Stop(ctx context.Context) error {
 	return c.write(ctx, map[string]any{"type": "stop"})
+}
+
+// StopForUserInput is Stop because the user clicked, typed or scrolled.
+func (c *Client) StopForUserInput(ctx context.Context) error {
+	return c.write(ctx, map[string]any{"type": "stop", "reason": UserInput})
 }
 
 // Close ends the connection. A gateway that works on the desktop then stops

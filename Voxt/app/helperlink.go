@@ -166,6 +166,10 @@ func (a *app) helperNotified(m proto.Message) {
 		if m.DecodeParams(&users) == nil && a.micWatch {
 			a.micChanged(users) // meeting_detect.go
 		}
+	case proto.MethodScreenUserInput:
+		if a.sgliveUserInput != nil {
+			a.sgliveUserInput() // tasks_sglive_press.go
+		}
 	case proto.MethodAppActivated:
 		var front proto.App
 		if m.DecodeParams(&front) == nil {

@@ -47,12 +47,14 @@ type sgliveState struct {
 	// sgliveTypes reports whether the gateway has no screen of its own, so that
 	// Voxt types for it; nil without a gateway.
 	sgliveTypes func() bool
+	sgliveWatchState // tasks_sglive_press.go
 }
 
 func (a *app) useSGLive(endpoint string) {
 	link := &sgliveLink{endpoint: endpoint, turned: func(snap harness.Snapshot) {
 		a.post(func() { a.speakAnswer(snap) })
 	}}
+	a.watchForSGLive(link)
 	a.onSession = append(a.onSession, a.silenceForRecording)
 	a.afterSession = append(a.afterSession, func(_, _ session.Snapshot) { a.syncTaskComposing() })
 	a.tasks.sglive, a.tellComposing, a.sgliveTypes = true, link.compose, link.typesHere
@@ -96,7 +98,8 @@ type sgliveLink struct {
 	queued    int        // texts and stops on their way to the gateway
 	types     bool       // the gateway of the last connection has no screen of its own
 
-	hand sglive.Hand // acts here for a gateway that has no screen of its own
+	hand  sglive.Hand // acts here for a gateway that has no screen of its own
+	watch sgliveWatch
 }
 
 // sgliveRun is one task's view of the gateway: a taskRun.
@@ -106,6 +109,7 @@ type sgliveRun struct {
 	snap    harness.Snapshot
 	turn    sglive.Turn
 	screen  sgliveScreen // where the next words were said
+	press   *sglivePress // the click that waits for the user's yes
 }
 
 func (r *sgliveRun) Start()                               {}
@@ -148,6 +152,7 @@ func (r *sgliveRun) SayWithBackup(words, _, _ string) error {
 	id := rand.Text()
 	r.turn.Sent(id)
 	screen := r.screen
+	screen.run, screen.request = r, id
 	l.hand.Begin(id, &screen)
 	l.run = r
 	l.queued++
@@ -306,14 +311,16 @@ func (l *sgliveLink) drop(client *sglive.Client, reason harness.Reason, err erro
 	}
 }
 
-func (r *sgliveRun) Stop() {
+func (r *sgliveRun) Stop() { r.stop((*sglive.Hand).Stop, (*sglive.Client).Stop) }
+
+func (r *sgliveRun) stop(acts func(*sglive.Hand), tell func(*sglive.Client, context.Context) error) {
 	l := r.link
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.run != r || !r.snap.State.Busy() || r.snap.State == harness.Stopping {
 		return
 	}
-	l.hand.Stop()
+	acts(&l.hand)
 	if l.client == nil { // nothing was sent
 		r.finish(harness.Stopped)
 		return
@@ -324,7 +331,7 @@ func (r *sgliveRun) Stop() {
 	l.queued++
 	go func() {
 		l.wire.Lock()
-		err := client.Stop(context.Background())
+		err := tell(client, context.Background())
 		l.sent()
 		l.wire.Unlock()
 		if err != nil {
@@ -346,6 +353,13 @@ func (r *sgliveRun) Allow(ask string, yes bool) error {
 	l := r.link
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if r.asks(ask) && r.press.open() {
+		r.press.answer <- yes
+		r.press = nil
+		r.showAsk()
+		r.touch()
+		return nil
+	}
 	if !r.asks(ask) || !r.turn.Ask.Confirms() {
 		return harness.ErrNoAsk
 	}
