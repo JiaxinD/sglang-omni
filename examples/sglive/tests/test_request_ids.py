@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from array import array
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -264,6 +265,25 @@ def test_an_ignored_follow_up_leaves_the_task_running(
             session.steps.release()
             await until(lambda: session.acted == ["work"])
             assert socket.ended() == ["b"]
+
+    asyncio.run(run())
+
+
+def test_speech_that_interrupts_a_routed_text_names_it_before_it_ends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run() -> None:
+        async with connected(monkeypatch, tmp_path) as (session, socket):
+            socket.send(text("route slowly", "a"))
+            await until(lambda: session.gateway.pending)
+            await session.gateway.on_mic(array("h", [2000] * 2048).tobytes())
+            await until(socket.ended)
+            named = [
+                (event["type"], event.get("reason"))
+                for event in socket.events
+                if event.get("request") == "a"
+            ]
+            assert named[-2:] == [("ignored", "interrupted_by_speech"), ("ended", None)]
 
     asyncio.run(run())
 

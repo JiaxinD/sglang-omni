@@ -219,6 +219,7 @@ class Gateway:
         self.task_text: str | None = None
         self.pending: asyncio.Task | None = None
         self.pending_text: str | None = None
+        self.pending_request: str | None = None
         # The audio of the utterance self.pending handles, and that of one cut off before it started a task.
         self.pending_audio = b""
         self.carried = b""
@@ -796,7 +797,7 @@ class Gateway:
             self.listen_ahead.reset()
         final = asyncio.Event()
         final.set()
-        self.pending_text = text
+        self.pending_text, self.pending_request = text, request_id
         self.pending = asyncio.create_task(
             self.handle_utterance(
                 text,
@@ -1386,13 +1387,14 @@ class Gateway:
             if starting:
                 # Note (Sh-Gao): close only the unstarted text request, before the client starts tracking the new speech.
                 if interrupted_text is not None:
-                    await self.broadcast(
-                        {
-                            "type": "ignored",
-                            "text": interrupted_text,
-                            "reason": "interrupted_by_speech",
-                        }
-                    )
+                    event = {
+                        "type": "ignored",
+                        "text": interrupted_text,
+                        "reason": "interrupted_by_speech",
+                    }
+                    if self.pending_request is not None:
+                        event["request"] = self.pending_request
+                    await self.broadcast(event)
                     if not self.speech:
                         return
                 await self.broadcast({"type": "speech_started"})
