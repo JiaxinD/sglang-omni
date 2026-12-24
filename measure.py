@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlparse
 LABEL, NAV, N = sys.argv[1], sys.argv[2], int(sys.argv[3])
 sys.argv = ["measure", "--desktop"]
+from gateway import config
+config.settings = config.Settings(desktop=True)
 import AppKit
 from gateway.desktop import macos
 from gateway.executor.executor import Executor
