@@ -130,8 +130,18 @@ func sgliveAsk(about sglive.Question, app string) string {
 	if unnamed && what == "" {
 		what, unnamed = i18n.T("a button without a name"), false
 	}
+	if what == "" {
+		what = i18n.T("something without a name")
+	}
 	ask, where := i18n.T("click %s", what), i18n.T("click %s in %s", what, app)
 	switch about.Action {
+	case proto.ScreenDoubleClick:
+		ask, where = i18n.T("double click %s", what), i18n.T("double click %s in %s", what, app)
+	case proto.ScreenDrag:
+		ask, where = i18n.T("drag %s", what), i18n.T("drag %s in %s", what, app)
+		if about.To != "" {
+			ask, where = i18n.T("drag %s to %s", what, about.To), i18n.T("drag %s to %s in %s", what, about.To, app)
+		}
 	case proto.ScreenKey:
 		ask, where = i18n.T("press %s", what), i18n.T("press %s in %s", what, app)
 	}
@@ -139,6 +149,8 @@ func sgliveAsk(about sglive.Question, app string) string {
 		ask = where
 	}
 	switch {
+	case about.Said != "":
+		ask = i18n.T("%s (SGLive calls it “%s”)", ask, about.Said)
 	case unnamed:
 		ask = i18n.T("%s (SGLive's words for a button without a name, on a checkout page)", ask)
 	case about.Checkout:

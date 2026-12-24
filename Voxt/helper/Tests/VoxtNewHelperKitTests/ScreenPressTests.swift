@@ -19,6 +19,7 @@ final class ScreenPressTests: XCTestCase {
         var titled: String?
         var value: String?
         var url: String?
+        var editable: String?
     }
 
     struct Tree: PressTree {
@@ -39,6 +40,7 @@ final class ScreenPressTests: XCTestCase {
             switch attribute {
             case "AXTitleUIElement": return nodes[e]?.titled
             case "AXParent": return nodes[e]?.parent
+            case "AXEditableAncestor": return nodes[e]?.editable
             default: return nil
             }
         }
@@ -146,17 +148,44 @@ final class ScreenPressTests: XCTestCase {
 
     /// Chromium answers with what was there at an earlier hit test.
     func testAnOldAnswerOfChromiumIsNotPressed() {
-        func settled(_ answers: String?...) -> String? {
+        func settled(_ answers: String?...) -> (hit: String?, sure: Bool) {
             var left = answers
             return PressRules.settled(in: Tree(nodes: page), hit: { left.removeFirst() }, wait: { !left.isEmpty })
         }
-        XCTAssertEqual(settled("send", "other", "other"), "other", "a dialog covers the button now")
-        XCTAssertEqual(settled("send", "send", "other", "other"), "other", "the page answered late")
-        XCTAssertEqual(settled("send", "send", "send"), "send")
-        XCTAssertEqual(settled("send", "web", "web", "send", "send"), "send", "the whole page is no answer yet")
-        XCTAssertNil(settled("send", "web", "web", "web"))
-        XCTAssertNil(settled("send", "send", "other", "send", nil), "it keeps changing")
-        XCTAssertNil(settled("send", "send"), "one answer is not enough")
+        for (answers, hit, why) in [
+            (["send", "other", "other"], "other", "a dialog covers the button now"),
+            (["send", "send", "other", "other"], "other", "the page answered late"),
+            (["send", "send", "send"], "send", ""),
+            (["send", "web", "web", "send", "send"], "send", "the whole page is no answer yet"),
+            (["send", "web", "web"], "web", "nothing else is there"),
+            (["send", nil, nil], nil, "nothing is there"),
+        ] as [([String?], String?, String)] {
+            var left = answers
+            let found = PressRules.settled(in: Tree(nodes: page), hit: { left.removeFirst() }, wait: { !left.isEmpty })
+            XCTAssertTrue(found.sure, why)
+            XCTAssertEqual(found.hit, hit, why)
+        }
+        XCTAssertFalse(settled("send", "send", "other", "send", nil).sure, "it keeps changing")
+        XCTAssertFalse(settled("send", "send").sure, "one answer is not enough")
+        XCTAssertFalse(settled("send").sure)
+    }
+
+    /// A page's text has its words only in its value. What a field holds is the user's.
+    func testTheWordsOfAPlainTextAreJudged() {
+        var nodes = page
+        nodes["words"] = Node(role: "AXStaticText", parent: "box", value: "Delete account")
+        nodes["box"] = Node(role: "AXGroup", parent: "web", children: ["words"])
+        func labels(_ element: String) -> [String] { PressRules.distinct(PressRules.pressedLabels(element, in: Tree(nodes: nodes))) }
+        XCTAssertEqual(labels("words"), ["Delete account"])
+        XCTAssertEqual(labels("box"), ["Delete account"], "the edge of the line around it")
+        nodes["words"]?.editable = "box"
+        XCTAssertEqual(labels("words"), [])
+        nodes["words"]?.editable = nil
+        nodes["box"]?.role = "AXTextArea"
+        XCTAssertFalse(labels("words").contains("Delete account"))
+        nodes["box"]?.role = "AXGroup"
+        nodes["box"]?.children = ["words", "text"]
+        XCTAssertEqual(labels("box"), [], "a region of the page")
     }
 
     func testAllOfALongNameIsJudged() {

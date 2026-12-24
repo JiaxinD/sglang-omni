@@ -30,8 +30,8 @@ type clicker interface {
 	Target(ctx context.Context, act proto.ScreenTargetParams) proto.ScreenTargetResult
 	// Confirm asks the user, however long that takes, or until ctx is done.
 	Confirm(ctx context.Context, about Question) bool
-	// Press does what target found, once. It returns only after that is over.
-	Press(ctx context.Context, target string) Result
+	// Press does what target found for action, once. It returns only after that is over.
+	Press(ctx context.Context, action, target string) Result
 }
 
 // Question is what the user is asked about an act.
@@ -39,6 +39,8 @@ type Question struct {
 	Action   string // of proto.ScreenTargetParams
 	What     string // the control or the key, with its risky words
 	Checkout bool   // it asks only because the act goes on in a checkout page
+	To       string // of a drag: what it ends on, if that has a name
+	Said     string // the model's words, if only they are risky, or nothing there has a name
 	Unnamed  bool   // the button has no name on the screen: What has the model's words for it, if any
 }
 
@@ -122,6 +124,23 @@ func askText(label string, labels []string) string {
 		return shortLabel(label)
 	}
 	return shortLabel(label) + " (" + shortLabel(labels[i]) + ")"
+}
+
+// dragText is the first of labels, with every other one that is risky.
+func dragText(labels []string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	var others []string
+	for _, label := range labels[1:] {
+		if risky.MatchString(label) {
+			others = append(others, shortLabel(label))
+		}
+	}
+	if len(others) == 0 {
+		return shortLabel(labels[0])
+	}
+	return shortLabel(labels[0]) + " (" + strings.Join(others, ", ") + ")"
 }
 
 // shortLabel cuts a long label for the card, but keeps the word that makes it risky.

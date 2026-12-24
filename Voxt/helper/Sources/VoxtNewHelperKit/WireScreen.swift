@@ -83,13 +83,20 @@ public struct ScreenTargetParams: Codable, Sendable {
     public var view: String
     /// ScreenAction.
     public var action: String
-    /// Of click: its number in that look, from 1.
+    /// Its number in that look, from 1.
     public var control: Int?
+    /// 0 to 1000 on the display, where no control is given.
+    public var x: Double?
+    public var y: Double?
+    /// Of drag: each a list of [x, y], done one after the other.
+    public var strokes: [[[Double]]]?
+    /// Of scroll: pixels, positive is down.
+    public var dy: Int?
     /// Of type.
     public var text: String?
     /// Of key: KeyCombo.
     public var key: String?
-    /// Of key: how long it stays down; nil: a tap.
+    /// Of click and key: how long the button or the key stays down; nil: a tap.
     public var ms: Int?
     /// Of open_app.
     public var name: String?
@@ -99,6 +106,9 @@ public struct ScreenTargetParams: Codable, Sendable {
 
 public enum ScreenAction {
     public static let click = "click"
+    public static let doubleClick = "double_click"
+    public static let drag = "drag"
+    public static let scroll = "scroll"
     public static let type = "type"
     public static let key = "key"
     public static let openApp = "open_app"
@@ -128,9 +138,11 @@ public struct ScreenPressed: Codable, Hashable, Sendable {
 public struct ScreenTargetResult: Codable, Sendable {
     public var target: String?
     public var labels: [String]?
+    /// Of drag: the names where the strokes end; labels has those where they start.
+    public var ends: [String]?
     /// Of key: the focus is in a text field that can be edited.
     public var editable: Bool?
-    /// Of click and key.
+    /// Of click, double_click and key.
     public var presses: [ScreenPressed]?
     /// ScreenOutcome.viewChanged or failed.
     public var result: String?
@@ -141,9 +153,12 @@ public struct ScreenTargetResult: Codable, Sendable {
     /// Of type and open_app.
     public init(target: String) { self.target = target }
 
-    /// Of click.
-    public init(target: String, _ found: PressFound) {
-        self.init(target: target, labels: found.labels, presses: found.presses)
+    /// Of the pointer's actions.
+    public init<Element>(target: String, _ found: [SpotFound<Element>], drag: Bool = false) {
+        // PointerPlan.spots has the start and the end of each stroke in turn.
+        func names(_ from: Int, _ step: Int) -> [String] { PressRules.distinct(stride(from: from, to: found.count, by: step).flatMap { found[$0].labels }) }
+        self.init(target: target, labels: names(0, drag ? 2 : 1), presses: found.flatMap(\.presses))
+        if drag, case let there = names(1, 2), !there.isEmpty { ends = there }
     }
 
     /// Of key.

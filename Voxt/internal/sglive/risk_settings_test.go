@@ -128,3 +128,54 @@ func TestHandAsksBeforeAKeyOnASwitch(t *testing.T) {
 		})
 	}
 }
+
+// The look says what kind of control is at a place, if the name there is still the same.
+func TestHandAsksBeforePointingAtASwitch(t *testing.T) {
+	look := func(title, role string) Look {
+		return Look{View: "v1", App: "System Settings", Title: title, Size: [2]float64{2000, 1000}, Controls: []proto.ScreenControl{
+			{Role: "row", Name: "Terminal", Rect: [4]float64{0, 0, 1000, 100}},
+			{Role: role, Name: "Terminal", Rect: [4]float64{900, 40, 940, 60}},
+		}}
+	}
+	at := func(x, y float64) Act { return Act{Action: proto.ScreenClick, View: "v1", X: &x, Y: &y} }
+	twice := at(460, 50)
+	twice.Action = proto.ScreenDoubleClick
+	drag := Act{Action: proto.ScreenDrag, View: "v1", Strokes: [][][2]float64{{{1, 1}, {460, 50}}}}
+	old := at(460, 50)
+	old.View = "v0"
+	for name, tc := range map[string]struct {
+		title, role  string
+		act          Act
+		labels, ends []string
+		ask          string
+	}{
+		"a switch":               {"Full Disk Access", "checkbox", at(460, 50), []string{"Terminal"}, nil, "Terminal (Full Disk Access)"},
+		"twice":                  {"Full Disk Access", "checkbox", twice, []string{"Terminal"}, nil, "Terminal (Full Disk Access)"},
+		"a switch of a new page": {"Brand New", "checkbox", at(460, 50), []string{"Terminal"}, nil, "Terminal (Brand New)"},
+		"a link":                 {"Full Disk Access", "link", at(460, 50), []string{"Terminal"}, nil, ""},
+		"another name by now":    {"Full Disk Access", "link", at(460, 50), []string{"Zoom"}, nil, "Zoom (Full Disk Access)"},
+		"the row around it":      {"Full Disk Access", "checkbox", at(10, 50), []string{"Terminal"}, nil, "Terminal (Full Disk Access)"},
+		"nothing listed":         {"Full Disk Access", "checkbox", at(900, 900), nil, nil, " called the switch"},
+		"a harmless page":        {"Displays", "checkbox", at(460, 50), []string{"Terminal"}, nil, ""},
+		"an app into the list":   {"Full Disk Access", "row", drag, []string{"Zoom"}, []string{"Terminal"}, "Zoom to Terminal"},
+		"a slider":               {"Displays", "slider", drag, []string{"Brightness"}, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.act.Element = map[bool]string{true: "the switch"}[tc.labels == nil]
+			j := tc.act.judge(proto.ScreenTargetResult{Target: "t1", Labels: tc.labels, Ends: tc.ends}, look(tc.title, tc.role))
+			got := j.What
+			if j.To != "" {
+				got += " to " + j.To
+			}
+			if j.Said != "" {
+				got += " called " + j.Said
+			}
+			if got != tc.ask || (j.Action != "") != (tc.ask != "") || j.final {
+				t.Errorf("asks %q (%+v), want %q", got, j, tc.ask)
+			}
+		})
+	}
+	if j := old.judge(proto.ScreenTargetResult{Labels: []string{"Terminal"}}, look("Full Disk Access", "checkbox")); j.Action != "" {
+		t.Errorf("an old look: %+v", j) // the helper has no target for it either
+	}
+}

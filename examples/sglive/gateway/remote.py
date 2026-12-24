@@ -12,6 +12,12 @@ from gateway.executor.prompts import MAX_HOLD_MS
 from playwright.async_api import Error as PlaywrightError
 
 ACTIONS = {"type_text": "type", "press_key": "key"}
+# What the client does with the pointer on the screen of a look.
+CLIENT_POINTING = ("click", "double_click", "drag", "scroll")
+# Roles whose press does something at once, so a click there must name the control.
+PRESSED_ROLES = ("button", "link", "menu", "checkbox", "radio")
+# In pixels. The client's helper takes no more, and Go cannot read a number of any size.
+MAX_SCROLL = 100_000
 MAX_APP_CHARACTERS = 100
 LOOK_TIMEOUT_S = 10
 # What client_result says of an act that was done, but changed nothing that the client saw.
@@ -94,6 +100,8 @@ class ClientLook:
     image: bytes
     image_size: tuple[int, int]
     controls: list[dict]
+    # The list stopped at a limit, so the screen has more controls.
+    cut: bool
 
 
 class TakenOver(PlaywrightError):
@@ -125,13 +133,14 @@ def read_look(output: dict, image: object) -> ClientLook:
             base64.b64decode(image, validate=True),
             (image_width, image_height),
             controls,
+            bool(output["cut"]),
         )
     except (KeyError, TypeError, ValueError):
         raise PlaywrightError("The client sent a look that cannot be read") from None
 
 
-def control_at(action: dict, look: ClientLook) -> int | None:
-    """The number of the smallest listed control at the position of a click."""
+def controls_at(action: dict, look: ClientLook) -> list[int]:
+    """The numbers of the listed controls at the position of an action, the smallest first."""
     x, y = (action[axis] / 1000 * size for axis, size in zip("xy", look.window.size))
     under = [
         ((right - left) * (bottom - top), number)
@@ -139,7 +148,7 @@ def control_at(action: dict, look: ClientLook) -> int | None:
         for left, top, right, bottom in [control["rect"]]
         if left <= x < right and top <= y < bottom
     ]
-    return min(under)[1] if under else None
+    return [number for _, number in sorted(under)]
 
 
 def is_named(control: dict, element: str) -> bool:
@@ -190,8 +199,8 @@ class ClientScreen:
 
     async def perform(self, action: dict, number: int | None, look: ClientLook) -> dict:
         """Does an action planned on look. number is the control of look that the model gave instead of a position."""
-        if action["action"] == "click":
-            return await self.click(action, number, look)
+        if action["action"] in CLIENT_POINTING:
+            return await self.point(action, number, look)
         act = planned_act(action, look.view)
         if act is None:
             message = f"{action['action']} does not work on this screen yet"
@@ -202,30 +211,55 @@ class ClientScreen:
         else:
             return await self.call("act", act)
 
-    async def click(self, action: dict, number: int | None, look: ClientLook) -> dict:
-        """Clicks control number of look, or the listed control of the action's name at its position."""
+    async def point(self, action: dict, number: int | None, look: ClientLook) -> dict:
+        kind = action["action"]
         element = str(action.get("element", ""))
-        if number is None:
-            # TODO (Jiaxin Deng): send the position once the client can click there.
-            message = (
-                "only a control in the Controls list can be clicked, with click #N"
+        arguments = {"action": kind, "view": look.view, "element": element[:100]}
+        places = [action[axis] for axis in ("x", "y", "to_x", "to_y") if axis in action]
+        if not all(0 <= place <= 1000 for place in places):
+            message = "the position is outside the screenshot"
+            return {"result": "failed", "message": message}
+        elif kind == "scroll" and not 0 < abs(action["dy"]) <= MAX_SCROLL:
+            message = f"DY is 1 to {MAX_SCROLL} pixels, or negative to scroll up"
+            return {"result": "failed", "message": message}
+        elif kind == "scroll":
+            arguments["dy"] = action["dy"]
+            if "x" in action:
+                arguments.update(x=action["x"], y=action["y"])
+        elif kind == "drag":
+            start, end = (
+                [action["x"], action["y"]],
+                [action["to_x"], action["to_y"]],
             )
-            number = control_at(action, look)
-            if number is None:
+            arguments["strokes"] = [[start, end]]
+        elif number is not None:
+            arguments["control"] = number
+        else:
+            under = controls_at(action, look)
+            named = [
+                listed
+                for listed, control in enumerate(look.controls, 1)
+                if is_named(control, element)
+            ]
+            if under and under[0] in named:
+                arguments["control"] = under[0]
+            elif named and not look.cut and not set(under) & set(named):
+                numbers = " or ".join(f"#{listed}" for listed in named)
+                message = f'"{element[:100]}" is {numbers}, not at that position'
                 return {"result": "failed", "message": message}
-            control = look.controls[number - 1]
-            if not is_named(control, element):
-                message = f"\"{control['name']}\" is there; {message}"
+            elif (
+                element
+                and under
+                and look.controls[under[0] - 1]["role"] in PRESSED_ROLES
+            ):
+                there = look.controls[under[0] - 1]["name"]
+                message = (
+                    f'#{under[0]} "{there}" is at that position, not "{element[:100]}"'
+                )
                 return {"result": "failed", "message": message}
-        return await self.call(
-            "act",
-            {
-                "action": "click",
-                "view": look.view,
-                "control": number,
-                "element": element[:100],
-            },
-        )
+            else:
+                arguments.update(x=action["x"], y=action["y"])
+        return await self.call("act", arguments)
 
     async def call(self, name: str, arguments: dict) -> dict:
         call_id = f"call-{next(self.call_ids)}"

@@ -1,6 +1,7 @@
 package sglive
 
 import (
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -92,13 +93,19 @@ func (l Look) changesSecurity(act Act, target proto.ScreenTargetResult) bool {
 	if act.View == "" || l.View != act.View {
 		return false
 	}
-	role := "" // nobody says what kind of control has the focus
+	role, labels := "", target.Labels // nobody says what kind of control has the focus, or is at the ends of a drag
 	switch act.Action {
-	case proto.ScreenClick:
-		if act.Control < 1 || act.Control > len(l.Controls) {
+	case proto.ScreenClick, proto.ScreenDoubleClick:
+		switch {
+		case act.Control > len(l.Controls):
 			return false
+		case act.Control > 0:
+			role = l.Controls[act.Control-1].Role
+		case act.X != nil && act.Y != nil:
+			role = l.roleAt(*act.X, *act.Y, labels)
 		}
-		role = l.Controls[act.Control-1].Role
+	case proto.ScreenDrag:
+		labels = slices.Concat(labels, target.Ends) // a drag into a list of apps lets one in
 	case proto.ScreenKey:
 		if !pressesFocus(act.Key) {
 			return false
@@ -109,7 +116,24 @@ func (l Look) changesSecurity(act Act, target proto.ScreenTargetResult) bool {
 	default:
 		return false
 	}
-	return changesSecurity(l.App, l.Title, role, target.Labels, act.Element)
+	return changesSecurity(l.App, l.Title, role, labels, act.Element)
+}
+
+// roleAt is the kind of the smallest control at x and y, 0 to 1000, if labels, which the helper read just now, still
+// have its name. It is "" for a row too, because a switch in it can be missing from the list.
+func (l Look) roleAt(x, y float64, labels []string) string {
+	x, y = x*l.Size[0]/1000, y*l.Size[1]/1000
+	role, smallest := "", math.Inf(1)
+	for _, c := range l.Controls {
+		area := (c.Rect[2] - c.Rect[0]) * (c.Rect[3] - c.Rect[1])
+		if x < c.Rect[0] || x >= c.Rect[2] || y < c.Rect[1] || y >= c.Rect[3] || area >= smallest {
+			continue
+		}
+		if role, smallest = "", area; c.Role != "row" && c.Role != "tabs" && c.Name != "" && slices.Contains(labels, c.Name) {
+			role = c.Role
+		}
+	}
+	return role
 }
 
 // settingText is label for the card, with the page if that says what the switch is for.

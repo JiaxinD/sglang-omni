@@ -43,8 +43,10 @@ final class ScreenLook: Sendable {
             throw RPCError.denied(PermissionName.screenRecording, "Voxt may not record the screen")
         }
         _ = await Self.onQueue { [front] in front.comes { p.refuses($0 ?? 0) == nil } }
+        let ended = acts.ended
         for _ in 0..<Self.tries {
             let pasted = acts.pasted
+            guard acts.ended == ended else { throw RPCError(Code.internal, "The task ended during the look") }
             let app = await front.current()
             if await Self.onQueue({ ScreenWindow.systemAsks(front: app) }) { throw SystemPrompts.refusal }
             if let refusal = p.refuses(app.pid) { throw refusal }
@@ -57,7 +59,8 @@ final class ScreenLook: Sendable {
             async let picture = ScreenWindow.display(target, hiding: pid_t(p.hide))
             let view = await Self.onQueue { Self.view(target) }
             let listed = monotonicMs()
-            let jpeg = try await picture
+            let image = try await picture
+            guard let jpeg = ScreenWindow.jpeg(image) else { throw RPCError(Code.internal, "The picture of the screen could not be encoded") }
             let done = monotonicMs()
             let after = await front.current()
             // One that came meanwhile can be in the picture.
@@ -68,7 +71,7 @@ final class ScreenLook: Sendable {
             let size = target.imageSize
             let id = UUID().uuidString
             Self.lastDisplay.withLock { $0 = target.displayID }
-            let seen = SeenView(id: id, target: target, hide: p.hide, listed: view.listed, focus: view.focus)
+            let seen = SeenView(id: id, target: target, hide: p.hide, listed: view.listed, picture: image, focus: view.focus)
             guard acts.see(seen, since: pasted) else { continue }
             return ScreenLookResult(view: id, window: target.id,
                                     app: ScreenRules.oneLine(app.name ?? "", limit: ScreenRules.maxName), title: view.title,

@@ -233,7 +233,9 @@ final class Server: @unchecked Sendable {
         case Method.screenWatch:
             // Here, so that on and off keep their order.
             do {
-                acts.watch.set(try msg.decodeParams(ScreenWatchParams.self)) { [out] error in
+                let p = try msg.decodeParams(ScreenWatchParams.self)
+                if !p.on { acts.forget() }
+                acts.watch.set(p) { [out] error in
                     if let error { out.fail(id, error) } else { out.result(id, Empty()) }
                 }
             } catch {

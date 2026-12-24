@@ -184,7 +184,7 @@ enum WindowAt {
     ///
     // Note (Jiaxin Deng): Swift allows this class method only on the main thread, which a paste can hold up for a second;
     // it answers on any thread, as SGLive's Python driver uses it, so it is called through the runtime.
-    static func pid(_ point: CGPoint) -> Int? {
+    static func owner(_ point: CGPoint) -> WindowOwner? {
         let selector = NSSelectorFromString("windowNumberAtPoint:belowWindowWithWindowNumber:")
         guard let method = class_getClassMethod(NSWindow.self, selector) else { return nil }
         let numberAt = unsafeBitCast(method_getImplementation(method), to: NumberAtPoint.self)
@@ -192,7 +192,10 @@ enum WindowAt {
         let top = CGDisplayBounds(CGMainDisplayID()).height
         let number = numberAt(NSWindow.self, selector, NSPoint(x: point.x, y: top - point.y), 0)
         guard number > 0, let id = CGWindowID(exactly: number),
-              let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]] else { return nil }
-        return (windows.first?[kCGWindowOwnerPID as String] as? NSNumber)?.intValue
+              let window = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first,
+              let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.intValue else { return nil }
+        return WindowOwner(pid: pid, name: window[kCGWindowOwnerName as String] as? String ?? "")
     }
+
+    static func pid(_ point: CGPoint) -> Int? { owner(point)?.pid }
 }

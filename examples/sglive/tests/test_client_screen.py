@@ -270,6 +270,7 @@ class Voxt:
         self.results = list(results)
         self.screen = remote.ClientScreen(self.send)
         self.looks = 0
+        self.cut = False
         self.acts: list[dict] = []
 
     async def send(self, call: dict) -> None:
@@ -289,7 +290,7 @@ class Voxt:
             "size": [1000, 500],
             "image_size": [64, 40],
             "controls": CONTROLS,
-            "cut": False,
+            "cut": self.cut,
         }
         image = picture(40 * self.looks % 256)
         return output, base64.b64encode(image).decode()
@@ -427,28 +428,6 @@ def test_a_real_gateway_works_on_the_clients_screen(tmp_path: Path) -> None:
     ]
     assert calls == [("look", None), ("act", 3), ("look", None)], events
     assert [event["answer"] for event in events if event["type"] == "done"] == ["Sent."]
-
-
-@pytest.mark.parametrize(
-    "command,control",
-    [
-        ("click 140 430 Send button", 3),
-        ("click 140 430 send", 3),
-        # The point is on another control than the one that the model means.
-        ("click 140 430 Cancel", None),
-        ("click 340 430 Save", None),
-        ("click 440 430 No", None),
-        ("click 440 430 はい", None),
-        ("click 900 900 Send", None),
-    ],
-)
-def test_a_click_by_position_needs_a_listed_control_of_that_name(
-    monkeypatch: pytest.MonkeyPatch, command: str, control: int | None
-) -> None:
-    voxt = Voxt({"result": "done"})
-    _, events, asked = asyncio.run(work(monkeypatch, voxt, command, "done ok"))
-    assert [act["control"] for act in voxt.acts] == ([control] if control else [])
-    assert ("only a control in the Controls list" in asked[1]) == (control is None)
 
 
 @pytest.mark.parametrize(
@@ -735,11 +714,11 @@ def test_the_model_is_offered_only_what_the_client_can_do() -> None:
         [sys.executable, "-c", code], cwd=FOLDER, capture_output=True, check=True
     )
     commands = {line.split(" ")[0] for line in run.stdout.decode().splitlines()}
-    offered = {"open", "click", "type", "type_json", "enter", "key", "wait", "done"}
-    assert offered <= commands and not {"double", "drag", "scroll"} & commands
+    offered = {"open", "click", "double", "drag", "scroll", "type", "type_json"}
+    assert offered | {"enter", "key", "wait", "done"} <= commands
     assert b"write hold KEY MS" in run.stdout
     refused = run.stdout.split(b"You cannot ")[-1]
-    assert refused.startswith(b"double-click, right-click, drag, scroll or click with")
+    assert refused.startswith(b"right-click or click with a key held yet.")
 
 
 @pytest.mark.parametrize(

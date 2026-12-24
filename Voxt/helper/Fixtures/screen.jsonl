@@ -50,6 +50,20 @@
 {"to":"app","msg":{"id":"01JB0C4000000000000000001E","result":{"result":"done","via":"app"}}}
 {"to":"helper","msg":{"id":"s20","method":"screen.target","params":{"view":"","action":"open_app","name":"Nothing"}}}
 {"to":"app","msg":{"id":"s20","result":{"result":"failed","message":"There is no app of that name"}}}
+{"to":"helper","msg":{"id":"s21","method":"screen.target","params":{"view":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","action":"click","x":0,"y":512.5,"ms":800}}}
+{"to":"app","msg":{"id":"s21","result":{"target":"6F1C2B0E-3C55-4C6B-9B0B-7C2E4D1A9F14"}}}
+{"to":"helper","msg":{"id":"01JB0C400000000000000001F","method":"screen.act","params":{"target":"6F1C2B0E-3C55-4C6B-9B0B-7C2E4D1A9F14"}}}
+{"to":"app","msg":{"id":"01JB0C400000000000000001F","result":{"result":"done","via":"mouse","change":"seen","checked":"near"}}}
+{"to":"helper","msg":{"id":"s22","method":"screen.target","params":{"view":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","action":"double_click","control":1}}}
+{"to":"app","msg":{"id":"s22","result":{"target":"6F1C2B0E-3C55-4C6B-9B0B-7C2E4D1A9F15","labels":["Send"]}}}
+{"to":"helper","msg":{"id":"s23","method":"screen.target","params":{"view":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","action":"drag","strokes":[[[100,200],[300,400]],[[10,10],[20,15],[30,30]]]}}}
+{"to":"app","msg":{"id":"s23","result":{"target":"6F1C2B0E-3C55-4C6B-9B0B-7C2E4D1A9F16","labels":["Report.pdf"],"ends":["Delete"]}}}
+{"to":"helper","msg":{"id":"01JB0C400000000000000001G","method":"screen.act","params":{"target":"6F1C2B0E-3C55-4C6B-9B0B-7C2E4D1A9F16"}}}
+{"to":"app","msg":{"id":"01JB0C400000000000000001G","result":{"result":"unsure","message":"Stopped after the mouse button went down","via":"mouse"}}}
+{"to":"helper","msg":{"id":"s24","method":"screen.target","params":{"view":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","action":"scroll","dy":-300}}}
+{"to":"app","msg":{"id":"s24","result":{"target":"6F1C2B0E-3C55-4C6B-9B0B-7C2E4D1A9F17"}}}
+{"to":"helper","msg":{"id":"s25","method":"screen.target","params":{"view":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","action":"click","x":500,"y":500}}}
+{"to":"app","msg":{"id":"s25","result":{"result":"failed","message":"Voxt's own window is at that point"}}}
 {"to":"helper","msg":{"id":"s26","method":"screen.target","params":{"view":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","action":"click","control":2}}}
 {"to":"app","msg":{"id":"s26","result":{"target":"6F1C2B0E-3C55-4C6B-9B0B-7C2E4D1A9F18","labels":["Start"],"presses":[{"control":"button","name":"Start","pages":["https://card.bank.test/form","https://www.shop.test/#/checkout"]}]}}}
 {"to":"helper","msg":{"id":"s27","method":"screen.target","params":{"view":"1B4E28BA-2FA1-41D2-883F-0016D3CCA427","action":"key","key":"Enter"}}}

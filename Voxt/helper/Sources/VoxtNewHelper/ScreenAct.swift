@@ -12,21 +12,25 @@ struct SeenView: @unchecked Sendable {
     /// Voxt's process.
     let hide: Int
     let listed: [ListedControl<AXUIElement>]
+    let picture: CGImage
     /// Where keys went then.
     let focus: AXUIElement?
 }
 
-/// screen.target and screen.act: a press of a control that the newest look
-/// listed; ScreenInput has the other actions. The rules are PressRules', and
-/// PressGate decides between a press, a cancel and the user's input.
+/// screen.target and screen.act: what the pointer does to the newest look;
+/// ScreenInput has the other actions. The rules are PressRules' and
+/// PointerRules', and PressGate decides between a press, a cancel and the
+/// user's input.
 final class ScreenAct: @unchecked Sendable {
+    typealias Spot = SpotFound<AXUIElement>
+
     /// What screen.target found, for one act.
-    private struct Aim: Sendable {
+    private struct Aim: @unchecked Sendable {
         let id: String
         let view: SeenView
-        /// The control's place in view.listed.
-        let index: Int
-        let found: PressFound
+        let plan: PointerPlan
+        /// Of plan.spots.
+        let found: [Spot]
         /// Only for a press through Accessibility: a mouse click takes it later, as its pointer colours the control first.
         let before: ScreenBefore?
     }
@@ -41,21 +45,21 @@ final class ScreenAct: @unchecked Sendable {
     private let lock = NSLock()
     private(set) var view: SeenView?
     private var aim: Aim?
-    /// Counts the pastes that are no act, twice each: as they begin and end.
+    /// Counts what makes a look out of date while it runs: each paste that is no act, twice, and each end of a watch.
     private var pastes = 0
+    private var ends = 0
+    /// The view that an act may have changed: its picture is out of date.
+    private var actedOn: String?
 
     /// All checks of a request together; one Accessibility call may take AXTree.timeout more.
     static let checkMs = 5000.0
     /// After a slower check, screen.target takes no picture: the user waits for the answer.
     static let slowCheckMs = 500.0
-    /// Chromium's hit test settles within 35 ms, and two answers this far apart must agree.
+    /// Chromium's hit test settles within 35 ms, and two answers settleStep apart must agree.
     static let settleMs = 200.0
     static let settleStep: UInt32 = 20_000
     /// An app may answer a press only after the menu it opened closes.
     static let pressTimeout: Float = 2
-    // Note (Jiaxin Deng): games read input once a frame and drop a press and release that land in the same one.
-    static let hoverSeconds = 0.15
-    static let holdSeconds = 0.08
 
     init(front: FrontApps, textio: TextIO) {
         self.front = front
@@ -67,15 +71,27 @@ final class ScreenAct: @unchecked Sendable {
 
     /// Keeps a new look; the one before and its target are gone. since: pasted
     /// from before the look. false: a paste came meanwhile, and nothing is kept.
-    func see(_ seen: SeenView, since: Int) -> Bool {
+    @discardableResult
+    func see(_ seen: SeenView?, since: Int? = nil) -> Bool {
         lock.withLock {
-            guard since == pastes else { return false }
+            guard since == nil || since == pastes else { return false }
             keep(seen)
             return true
         }
     }
 
     var pasted: Int { lock.withLock { pastes } }
+    /// Changes when a watch ends: a look that still runs is for nobody.
+    var ended: Int { lock.withLock { ends } }
+
+    /// The task is over, and with it the need for a picture of the screen, also for that of a look that still runs.
+    func forget() {
+        lock.withLock {
+            ends += 1
+            pastes += 1
+            keep(nil)
+        }
+    }
 
     /// Runs a paste that is no act, such as a dictation. What was planned on
     /// the look before it, as Return in that field, needs a new look.
@@ -110,36 +126,33 @@ final class ScreenAct: @unchecked Sendable {
             return view
         }
         input.forget()
-        guard p.action == ScreenAction.click else { return try await input.target(p) }
+        if [ScreenAction.type, ScreenAction.key, ScreenAction.openApp].contains(p.action) { return try await input.target(p) }
         guard let seen = newest, seen.id == p.view else { return ScreenTargetResult(.anotherView) }
-        guard let control = p.control, control >= 1, control <= seen.listed.count else { throw RPCError(Code.badRequest, "No such control in this view") }
-        let index = control - 1
+        let plan = try PointerPlan(p, controls: seen.listed.count, display: seen.target.display)
         let t0 = monotonicMs()
-        let (found, before) = await withCheckedContinuation { (k: CheckedContinuation<(Result<PressFound, ScreenMiss>, ScreenBefore?), Never>) in
+        let made = await withCheckedContinuation { (k: CheckedContinuation<Result<Aim, ScreenMiss>, Never>) in
             queue.async { [self] in
-                let found = check(seen, index, goOn: { monotonicMs() < t0 + Self.checkMs })
-                var before: ScreenBefore?
-                if case .success(let press) = found, press.via == ScreenVia.ax, monotonicMs() - t0 < Self.slowCheckMs {
-                    before = self.before(seen, index)
-                }
-                k.resume(returning: (found, before))
+                k.resume(returning: check(seen, plan, plan.spots, goOn: { monotonicMs() < t0 + Self.checkMs }).map { found in
+                    let quick = plan.isPlain && found[0].via == ScreenVia.ax && monotonicMs() - t0 < Self.slowCheckMs
+                    return Aim(id: UUID().uuidString, view: seen, plan: plan, found: found, before: quick ? before(seen, found[0]) : nil)
+                })
             }
         }
         let took = ms(monotonicMs() - t0)
-        switch found {
+        switch made {
         case .failure(let miss):
             front.out.logLine("debug", "screen.target: \(miss.result) in \(took): \(miss.message)")
             return ScreenTargetResult(miss)
-        case .success(let press):
-            let made = Aim(id: UUID().uuidString, view: seen, index: index, found: press, before: before)
+        case .success(let made):
             let kept = lock.withLock { () -> Bool in
                 guard view?.id == seen.id else { return false } // a new look came meanwhile
                 aim = made
                 return true
             }
             guard kept else { return ScreenTargetResult(.anotherView) }
-            front.out.logLine("debug", "screen.target: \(press.labels.count) labels, \(press.via), in \(took)")
-            return ScreenTargetResult(target: made.id, press)
+            let result = ScreenTargetResult(target: made.id, made.found, drag: p.action == ScreenAction.drag)
+            front.out.logLine("debug", "screen.target: \(p.action), \(result.labels?.count ?? 0) labels in \(took)")
+            return result
         }
     }
 
@@ -151,14 +164,11 @@ final class ScreenAct: @unchecked Sendable {
         guard watch.alive else { throw RPCError(Code.badRequest, "screen.act needs screen.watch on") }
         let out = front.out
         let t0 = monotonicMs()
-        try gate.begin(job) { r in
+        let (shown, taken) = lock.withLock { (view?.id, aim?.id == p.target ? aim : nil) }
+        try gate.begin(job) { [self] r in
+            if r.via != nil { lock.withLock { actedOn = shown } }
             out.logLine("debug", "screen.act: \(r.result) \(r.reason ?? r.via ?? "") \(r.checked ?? r.change ?? "") in \(ms(monotonicMs() - t0))")
             out.result(job, r)
-        }
-        let taken = lock.withLock { () -> Aim? in
-            guard let found = aim, found.id == p.target else { return nil }
-            aim = nil
-            return found
         }
         guard let taken else {
             if !input.start(job: job, target: p.target) {
@@ -166,66 +176,98 @@ final class ScreenAct: @unchecked Sendable {
             }
             return
         }
+        lock.withLock { if aim?.id == p.target { aim = nil } }
         queue.async { [self] in
             gate.finish(job, press(job, taken))
         }
     }
 
-    /// Presses what aim names, and says whether it changed the screen. A
-    /// cancelled job was answered already: then the gate drops this result,
-    /// and nothing more is posted.
+    /// Does what aim names, and says whether it changed the screen. A cancelled
+    /// job was answered already: then the gate drops this result, and nothing
+    /// more is posted.
     private func press(_ job: String, _ aim: Aim) -> ScreenActResult {
-        func checked() -> Result<PressFound, ScreenMiss> {
+        let seen = aim.view
+        /// These spots of the plan, if they are still what the app judged.
+        func again(_ part: Range<Int>) -> Result<[Spot], ScreenMiss> {
             guard watch.alive else { return .failure(.notWatching) }
             let deadline = monotonicMs() + Self.checkMs
-            let found = check(aim.view, aim.index, goOn: { [gate] in gate.stopped(job) == nil && monotonicMs() < deadline })
-            if case .success(let press) = found,
-               !PressRules.judged(press.labels, by: aim.found.labels) || !PressRules.judged(press.presses, by: aim.found.presses) { return .failure(.relabelled) }
-            return found
+            return check(seen, aim.plan, Array(aim.plan.spots[part]), judged: Array(aim.found[part]),
+                         goOn: { [gate] in gate.stopped(job) == nil && monotonicMs() < deadline })
         }
         // Every sample is older than the check that allows the press, never newer.
         var before = aim.before
-        if aim.found.via == ScreenVia.ax {
-            before = ChangeRules.newest(before, taken: \.taken, now: monotonicMs()) { self.before(aim.view, aim.index) }
+        let hovers = aim.found.first.map { $0.via != ScreenVia.ax } ?? false
+        if !hovers {
+            let spot = aim.found.first
+            before = ChangeRules.newest(before, taken: \.taken, now: monotonicMs()) { self.before(seen, spot) }
         }
-        switch checked() {
-        case .failure(let miss):
-            return ScreenActResult(miss)
-        case .success(let found) where found.via == ScreenVia.ax:
-            let r = pressAX(job, aim.view.listed[aim.index].element)
-            return settled(job, aim, r, at: monotonicMs(), since: before, near: found.point)
-        case .success(let found):
-            guard let move = Self.mouse(.mouseMoved, found.point) else { return ScreenActResult(.noEvent) }
-            if let why = gate.post(job, event: { move.post(tap: .cghidEventTap) }) { return why }
-            Thread.sleep(forTimeInterval: Self.hoverSeconds)
-            before = self.before(aim.view, aim.index)
+        let found: [Spot]
+        switch again(aim.found.indices) {
+        case .failure(let miss): return ScreenActResult(miss)
+        case .success(let now): found = now
         }
-        // The hover can have changed what is there.
-        switch checked() {
-        case .failure(let miss):
-            return ScreenActResult(miss)
-        case .success(let found):
-            // What is there now takes a press of its own, which the click would land on.
-            guard found.via == ScreenVia.mouse else { return ScreenActResult(.relabelled) }
-            let r = click(job, found.point, hide: aim.view.hide)
-            return settled(job, aim, r, at: monotonicMs(), since: before, near: found.point)
+        if let spot = found.first, spot.via == ScreenVia.ax, let element = spot.element {
+            let r = pressAX(job, element)
+            return settled(job, aim, r, at: monotonicMs(), since: before, near: spot.point)
         }
+        // Before the hover, which can highlight what is there.
+        if let miss = redrawn(seen, found.filter { !$0.listed }.map(\.point)) { return ScreenActResult(miss) }
+        guard let mouse = MouseEvents() else { return ScreenActResult(.noEvent) }
+        let run = PointerRun(gate: gate, job: job, post: mouse.post)
+        let r: ScreenActResult
+        var near: CGPoint?
+        switch aim.plan {
+        case .click(_, let times, let hold):
+            near = found[0].point
+            r = run.click(at: found[0].point, times: times, hold: hold) { count in
+                if count == 1 { before = self.before(seen, found[0]) }
+                return again(0..<1).flatMap {
+                    // What is there now takes a press of its own, which the click would land on.
+                    guard $0[0].via == ScreenVia.mouse else { return .failure(.relabelled) }
+                    near = $0[0].point
+                    return .success($0[0].point)
+                }
+            }
+        case .drag(let strokes):
+            if let miss = crosses(strokes, hide: seen.hide) { return ScreenActResult(miss) }
+            // No near: the pointer alone can colour what is under the end of a drag, or under a scroll.
+            r = run.drag(strokes) { i in
+                if i == 0 { before = self.before(seen, found[0], drag: true) }
+                if case .failure(let miss) = again(2 * i..<2 * i + 2) { return miss }
+                return nil
+            }
+        case .scroll(let dy, let asked):
+            let pointer = CGEvent(source: nil)?.location
+            switch PointerRules.scrollPoint(asked: asked, pointer: pointer, target: seen.target, owner: WindowAt.pid) {
+            case .failure(let miss): return ScreenActResult(miss)
+            case .success(let point):
+                r = run.scroll(dy, at: point)
+            }
+        }
+        return settled(job, aim, r, at: monotonicMs(), since: before, near: near)
     }
 
-    private func before(_ seen: SeenView, _ index: Int) -> ScreenBefore {
-        changes.before(seen.target, hide: seen.hide, element: seen.listed[index].element)
+    /// spot: where the button goes down. A drag, or a press of nothing listed, compares no control.
+    private func before(_ seen: SeenView, _ spot: Spot?, drag: Bool = false) -> ScreenBefore {
+        changes.before(seen.target, hide: seen.hide, element: spot.flatMap { $0.listed && !drag ? $0.element : nil }, pressed: spot?.field ?? spot?.element)
     }
 
-    /// r with the change that the press made, for which nothing is held any more.
+    /// r with the change that the act made, for which nothing is held any more.
     /// A stop or the user's input ends the comparison: what changes then may be
     /// the user's, and so may the focus.
-    private func settled(_ job: String, _ aim: Aim, _ r: ScreenActResult, at time: Double, since before: ScreenBefore?, near: CGPoint) -> ScreenActResult {
+    private func settled(_ job: String, _ aim: Aim, _ r: ScreenActResult, at time: Double, since before: ScreenBefore?, near: CGPoint?) -> ScreenActResult {
         if r.result == ScreenOutcome.done { gate.deliver(job, r) }
         let r = r.compared {
             before.flatMap { changes.change(since: $0, near: near, goOn: { gate.stopped(job) == nil }) }
         }
         guard r.via != nil, gate.stopped(job) == nil else { return r }
-        input.clicked(aim.found.field ? aim.view.listed[aim.index].element : nil, at: time)
+        switch aim.plan {
+        case .click:
+            let spot = aim.found[0]
+            input.clicked(spot.field, at: time)
+        case .drag: input.acted(settled: time + ScreenInput.clickSettleMs)
+        case .scroll: break
+        }
         return r
     }
 
@@ -244,46 +286,75 @@ final class ScreenAct: @unchecked Sendable {
         }
     }
 
-    private func click(_ job: String, _ point: CGPoint, hide: Int) -> ScreenActResult {
-        // Without an owner nothing takes the click.
-        guard let owner = WindowAt.pid(point), owner != hide else { return ScreenActResult(.covered) }
-        guard let down = Self.mouse(.leftMouseDown, point), let up = Self.mouse(.leftMouseUp, point) else { return ScreenActResult(.noEvent) }
-        if let why = gate.post(job, via: ScreenVia.mouse, release: { up.post(tap: .cghidEventTap) },
-                               event: { down.post(tap: .cghidEventTap) }) { return why }
-        Thread.sleep(forTimeInterval: Self.holdSeconds)
-        gate.letGo(job)
-        return ScreenActResult(result: ScreenOutcome.done, via: ScreenVia.mouse)
+    /// Whether the screen changed around points since the look. An act of the
+    /// same view changes it itself, so then nothing is compared.
+    private func redrawn(_ seen: SeenView, _ points: [CGPoint]) -> ScreenMiss? {
+        guard !points.isEmpty, lock.withLock({ actedOn }) != seen.id else { return nil }
+        guard let now = ScreenWindow.displayNow(seen.target, hiding: pid_t(seen.hide)) else { return .noPicture }
+        let display = seen.target.display
+        let same = points.allSatisfy {
+            ScreenPixels.same(seen.picture, now, around: CGPoint(x: $0.x - display.minX, y: $0.y - display.minY), display: display.size)
+        }
+        return same ? nil : .redrawn
     }
 
-    private static func mouse(_ type: CGEventType, _ point: CGPoint) -> CGEvent? {
-        guard let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { return nil }
-        e.flags = []
-        e.setIntegerValueField(.eventSourceUserData, value: InjectedEvent.marker)
-        if type != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: 1) }
-        return e
+    /// Whether a drag passes over one of Voxt's windows, where a stop would drop it.
+    private func crosses(_ strokes: [[CGPoint]], hide: Int) -> ScreenMiss? {
+        let own = ScreenWindow.windows(pid: pid_t(hide), anyLevel: true).map(\.bounds)
+        let path = strokes.flatMap { [$0[0]] + PointerRun.path($0) }
+        return path.contains { p in own.contains { $0.contains(p) } && WindowAt.pid(p) == hide } ? .ownWindow : nil
     }
 
     // MARK: The checks (on the queue)
 
-    /// Whether and how the control can be pressed now. goOn is asked before
-    /// each read, so that a stopped act ends soon.
-    private func check(_ seen: SeenView, _ index: Int, goOn: @escaping () -> Bool) -> Result<PressFound, ScreenMiss> {
+    /// What a press at spots reaches now. goOn is asked before each read, so
+    /// that a stopped act ends soon. judged is what the app allowed there.
+    private func check(_ seen: SeenView, _ plan: PointerPlan, _ spots: [PointerSpot], judged: [Spot]? = nil,
+                       goOn: @escaping () -> Bool) -> Result<[Spot], ScreenMiss> {
         let there = front.comes({ $0 == seen.target.pid }, goOn: goOn)
         if ScreenWindow.systemAsks(front: front.cached) { return .failure(.systemPrompt) }
         guard there, changes.inFront(seen.target) else { return .failure(.anotherView) }
         let reader = PressReader(goOn: goOn)
         let tree = AXTree(read: { reader.attribute($0, $1) })
         let chromium = front.chromium(seen.target.pid)
-        let found = PressRules.find(seen.listed[index], in: tree, display: seen.target.display, chromium: chromium, hit: { point in
+        let acted = lock.withLock { actedOn } == seen.id
+        var settled = true
+        func hit(_ point: CGPoint) -> AXUIElement? {
             guard chromium else { return reader.hit(point) }
             let deadline = monotonicMs() + Self.settleMs
-            return PressRules.settled(in: tree, hit: { reader.hit(point) }, wait: {
+            let answer = PressRules.settled(in: tree, hit: { reader.hit(point) }, wait: {
                 usleep(Self.settleStep)
                 return !reader.unanswered && monotonicMs() < deadline
             })
-        })
-        // What was not read can neither be trusted nor judged by the app.
-        return reader.unanswered ? .failure(.unanswered) : found
+            settled = settled && answer.sure
+            return answer.hit
+        }
+        var found: [Spot] = []
+        for (i, spot) in spots.enumerated() {
+            let now: Result<Spot, ScreenMiss>
+            switch spot {
+            case .control(let index):
+                let listed = seen.listed[index]
+                now = PressRules.find(listed, in: tree, display: seen.target.display, mouse: !plan.isPlain, chromium: chromium, hit: hit).flatMap {
+                    let free = $0.via == ScreenVia.ax || PointerRules.blocked(WindowAt.owner($0.point), hide: seen.hide) == nil
+                    return free ? .success(Spot($0, element: listed.element)) : .failure(.covered)
+                }
+            case .point(let point):
+                let place = PointerPlace(point: point, owner: WindowAt.owner(point), app: seen.target.pid, hide: seen.hide)
+                now = PointerRules.reach(place, seen.listed, acted: acted, presses: plan.presses, in: tree, display: seen.target.display,
+                                         hit: hit, pid: AXTree.pid)
+            }
+            // What was not read can neither be trusted nor judged by the app.
+            guard !reader.unanswered else { return .failure(.unanswered) }
+            guard settled else { return .failure(.unsettled) }
+            switch now {
+            case .failure(let miss): return .failure(miss)
+            case .success(let now):
+                if let judged, !PointerRules.same(now, as: judged[i], nested: chromium, in: tree) { return .failure(.relabelled) }
+                found.append(now)
+            }
+        }
+        return .success(found)
     }
 }
 
@@ -323,6 +394,12 @@ final class PressReader {
 
 extension AXTree: PressTree {
     func parent(_ e: AXUIElement) -> AXUIElement? { Self.timed(Browser.element(read(e, kAXParentAttribute))) }
+
+    /// The app that an element belongs to.
+    static func pid(_ e: AXUIElement) -> Int? {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(e, &pid) == .success ? Int(pid) : nil
+    }
 
     func same(_ a: AXUIElement, _ b: AXUIElement) -> Bool { CFEqual(a, b) }
 

@@ -63,6 +63,19 @@ public enum FieldRules {
         tree.string(element, "AXRole").map(textRoles.contains) ?? false
     }
 
+    /// The text field that a click on element is for: itself, or the one around its text. Not around another control in it, such as a button that clears it.
+    static func field<T: PressTree>(at element: T.Element, in tree: T) -> T.Element? {
+        var next: T.Element? = element
+        for _ in 0..<PressRules.maxDepth {
+            guard let e = next else { return nil }
+            if isText(e, in: tree) { return e }
+            let role = tree.string(e, "AXRole") ?? ""
+            if ScreenRules.roles[role] != nil || PressRules.pageRoles.contains(role) { return nil }
+            next = tree.parent(e)
+        }
+        return nil
+    }
+
     /// Why nothing may be typed there, or nil. A flag that the app does not
     /// answer leaves a field writable, an unknown subrole can hide a password field.
     public static func refusal(_ field: some FieldReader, chromium: Bool) -> ScreenMiss? {

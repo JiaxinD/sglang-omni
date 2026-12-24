@@ -1265,7 +1265,9 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                                 "draw",
                                 "long_press",
                             )
-                            needs_settle = clicked
+                            needs_settle = clicked or (
+                                CLIENT and action["action"] == "scroll"
+                            )
                             if CLIENT and action["action"] == "wait":
                                 await self.execute(action)
                             elif CLIENT:

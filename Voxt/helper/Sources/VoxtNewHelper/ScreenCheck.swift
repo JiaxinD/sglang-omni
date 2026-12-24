@@ -8,6 +8,7 @@ import VoxtNewHelperKit
 struct ScreenBefore: @unchecked Sendable {
     fileprivate let target: ScreenTarget
     fileprivate let element: AXUIElement?
+    fileprivate let pressed: AXUIElement?
     fileprivate let camera: ScreenCamera?
     fileprivate let sample: ScreenSample<AXUIElement>
     let taken: Double
@@ -23,16 +24,17 @@ struct ScreenCheck: Sendable {
     /// What one sample may take although the time for the change is over.
     static let graceMs = 100.0
 
-    /// element: the control that the act is for, if any. hide: Voxt's process.
-    func before(_ target: ScreenTarget, hide: Int, element: AXUIElement?) -> ScreenBefore {
+    /// element: the control whose state counts, if any. pressed: what the mouse button goes down on, for the rule
+    /// of a focus that follows. hide: Voxt's process.
+    func before(_ target: ScreenTarget, hide: Int, element: AXUIElement?, pressed: AXUIElement? = nil) -> ScreenBefore {
         let taken = monotonicMs()
         var camera: ScreenCamera?
         let sample = ChangeRules.before(inFront: { inFront(target) }) {
             camera = ScreenCamera(target, hiding: pid_t(hide), within: Self.cameraMs)
             let picture = camera?.shoot(within: taken + Self.cameraMs - monotonicMs())
-            return ScreenSample(state: state(target, element, pressed: false, since: nil, within: Self.stateMs), picture: picture)
+            return ScreenSample(state: state(target, element, pressed: nil, since: nil, within: Self.stateMs), picture: picture)
         }
-        return ScreenBefore(target: target, element: element, camera: camera, sample: sample, taken: taken)
+        return ScreenBefore(target: target, element: element, pressed: pressed, camera: camera, sample: sample, taken: taken)
     }
 
     /// Whether the app of target is in front, with the same window at the same place.
@@ -49,13 +51,13 @@ struct ScreenCheck: Sendable {
             usleep(10_000)
             func left() -> Double { max(Self.graceMs, end - monotonicMs()) }
             let picture = before.camera?.shoot(within: left())
-            return ScreenSample(state: state(before.target, before.element, pressed: point != nil, since: before.sample.state?.focus, within: left()), picture: picture)
+            return ScreenSample(state: state(before.target, before.element, pressed: before.pressed, since: before.sample.state?.focus, within: left()), picture: picture)
         }
     }
 
-    /// nil when the app did not answer in time, or its window is between two places. pressed: a press of element was the
-    /// act, and no key, for which a focus that leaves a field is a change. since: what had the focus before.
-    private func state(_ target: ScreenTarget, _ element: AXUIElement?, pressed: Bool, since old: AXUIElement?, within ms: Double) -> ScreenState<AXUIElement>? {
+    /// nil when the app did not answer in time, or its window is between two places. pressed: what the
+    /// mouse button went down on; nil for a key, for which a focus that leaves a field is a change. since: what had the focus before.
+    private func state(_ target: ScreenTarget, _ element: AXUIElement?, pressed: AXUIElement?, since old: AXUIElement?, within ms: Double) -> ScreenState<AXUIElement>? {
         let deadline = monotonicMs() + ms
         let reader = PressReader(goOn: { monotonicMs() < deadline })
         let tree = AXTree(read: { reader.attribute($0, $1) })
@@ -65,8 +67,8 @@ struct ScreenCheck: Sendable {
         let focus = Browser.element(reader.attribute(app, kAXFocusedUIElementAttribute))
         var follows = false
         // Asked only of a focus that moved, as it can read every element around the control.
-        if pressed, let focus, let element, old.map({ !CFEqual($0, focus) }) ?? true {
-            follows = ChangeRules.takesFocus(focus, pressed: element, in: tree)
+        if let pressed, let focus, old.map({ !CFEqual($0, focus) }) ?? true {
+            follows = ChangeRules.takesFocus(focus, pressed: pressed, in: tree)
         }
         let state = ScreenState(
             control: element.flatMap { ControlState($0, value: Self.text(reader.attribute($0, kAXValueAttribute)), in: tree) },

@@ -8,17 +8,20 @@ import (
 	"github.com/sgl-project/sglang-omni/Voxt/internal/helper/proto"
 )
 
-// Act is what a call asks for. The other fields of a
-// call belong to actions that the Hand does not have yet.
+// Act is what a call asks for. The helper checks the values for the pointer.
 type Act struct {
-	Action  string `json:"action"`
-	View    string `json:"view"`    // the look that the act was planned from; Control is from it
-	Control int    `json:"control"` // click: its number there, from 1
-	Element string `json:"element"` // click: what the model aims at, in its words
-	Text    string `json:"text"`    // type
-	Key     string `json:"key"`     // key: "Command+l"
-	MS      int    `json:"ms"`      // key: how long it is held; 0 for a tap
-	Name    string `json:"name"`    // open_app
+	Action  string         `json:"action"`
+	View    string         `json:"view"`    // the look that the act was planned from; Control is from it
+	Control int            `json:"control"` // click and double_click: its number there, from 1
+	Element string         `json:"element"` // of the pointer: what the model aims at, in its words
+	X       *float64       `json:"x"`       // click and double_click without Control, or scroll: 0 to 1000 on the display
+	Y       *float64       `json:"y"`
+	Strokes [][][2]float64 `json:"strokes"` // drag: in the same measure, one after the other
+	DY      int            `json:"dy"`      // scroll: pixels, positive is down
+	Text    string         `json:"text"`    // type
+	Key     string         `json:"key"`     // key: "Command+l"
+	MS      int            `json:"ms"`      // click and key: how long the button or the key is held; 0 for a tap
+	Name    string         `json:"name"`    // open_app
 }
 
 // What an act came to. Only Done and Unsure can have changed the screen.

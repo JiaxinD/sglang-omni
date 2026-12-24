@@ -2,7 +2,9 @@ package sglive
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +19,7 @@ type clickScreen struct {
 	at     func(step string)
 	act    proto.ScreenTargetParams // what the last target was asked for
 	labels []string                 // of what the act would press
+	ends   []string                 // of a drag
 	field  bool                     // the focus is in a text field
 	no     bool                     // the user's answer
 	press  Result
@@ -46,14 +49,20 @@ func (s *clickScreen) Target(_ context.Context, act proto.ScreenTargetParams) pr
 	s.act = act
 	s.step("target")
 	spoken := act.View == "" && (act.Action == proto.ScreenKey || act.Action == proto.ScreenOpenApp)
-	if act.View != "v1" && !spoken || act.Action == proto.ScreenClick && act.Control != 3 {
+	if act.View != "v1" && !spoken || act.Action == proto.ScreenClick && act.X == nil && act.Control != 3 {
 		return proto.ScreenTargetResult{Result: proto.ScreenViewChanged, Message: "Another window."}
 	}
-	return proto.ScreenTargetResult{Target: "t1", Labels: s.labels, Editable: s.field, Presses: s.presses}
+	return proto.ScreenTargetResult{Target: "t1", Labels: s.labels, Ends: s.ends, Editable: s.field, Presses: s.presses}
 }
 
 func (s *clickScreen) Confirm(ctx context.Context, about Question) bool {
 	act := about.Action + " " + about.What
+	if about.To != "" {
+		act += " to " + about.To
+	}
+	if about.Said != "" {
+		act += " called " + about.Said
+	}
 	if about.Unnamed {
 		act += " without a name"
 	}
@@ -65,7 +74,10 @@ func (s *clickScreen) Confirm(ctx context.Context, about Question) bool {
 	return !s.no && ctx.Err() == nil
 }
 
-func (s *clickScreen) Press(ctx context.Context, target string) Result {
+func (s *clickScreen) Press(ctx context.Context, action, target string) Result {
+	if action != s.act.Action {
+		panic("the press is for " + action + ", the target for " + s.act.Action)
+	}
 	s.step("press " + target)
 	if ctx.Err() != nil {
 		return Result{Result: Refused}
@@ -101,7 +113,7 @@ func TestHandClicks(t *testing.T) {
 	}{
 		"a plain control":      {labels: []string{"Inbox"}, steps: plain, want: Result{Result: Done}},
 		"a risky control":      {labels: []string{"Send"}, steps: asked, want: Result{Result: Done, Confirmed: true}},
-		"a risky aim":          {labels: []string{"→"}, element: "the Send button", steps: []string{"watch", "front", "target", "confirm click →", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
+		"a risky aim":          {labels: []string{"→"}, element: "the Send button", steps: []string{"watch", "front", "target", "confirm click → called the Send button", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
 		"a risky label around": {labels: []string{"OK", "Delete 3 files?"}, steps: []string{"watch", "front", "target", "confirm click OK (Delete 3 files?)", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
 		"a no":                 {labels: []string{"Send"}, no: true, steps: asked[:4], want: refusedFor(errDeclined)},
 		"an old look":          {view: "v0", steps: plain[:3], want: Result{Result: ViewChanged, Message: "Another window."}},
@@ -157,6 +169,100 @@ func TestHandRepeatsNoUnsureClick(t *testing.T) {
 	h.Begin("a", screen)
 	if got := outcome(&h, clicking("v1", "")).(Result); got.Result != Unsure {
 		t.Fatalf("a new request: %+v", got)
+	}
+}
+
+// Every action of the pointer reaches the screen as the gateway sent it, and is
+// judged by what is at each of its ends. Only a scroll presses nothing.
+func TestHandPoints(t *testing.T) {
+	for name, tc := range map[string]struct {
+		arguments string
+		labels    []string
+		ends      []string
+		ask       string // empty: it does not ask
+	}{
+		"a point":                  {`{"action":"click","view":"v1","x":0,"y":512.5,"ms":800}`, nil, nil, ""},
+		"a point on Delete":        {`{"action":"click","view":"v1","x":1,"y":1}`, []string{"Mail 1", "Delete"}, nil, "confirm click Mail 1 (Delete)"},
+		"a point the model fears":  {`{"action":"click","view":"v1","x":1,"y":1,"element":"Pay"}`, nil, nil, "confirm click Pay"},
+		"a double click":           {`{"action":"double_click","view":"v1","control":3}`, []string{"Send"}, nil, "confirm double_click Send"},
+		"a plain drag":             {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Report"}, []string{"Archive"}, ""},
+		"a drag from Delete":       {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Delete"}, []string{"Archive"}, "confirm drag Delete to Archive"},
+		"a drag to Delete":         {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Report"}, []string{"Delete"}, "confirm drag Report to Delete"},
+		"both ends are risky":      {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Payment received"}, []string{"Mailboxes", "Deleted Items"}, "confirm drag Payment received to Mailboxes (Deleted Items)"},
+		"from nothing to Send":     {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]],"element":"it"}`, nil, []string{"Send"}, "confirm drag  to Send"},
+		"a drag the model fears":   {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]],"element":"to delete it"}`, []string{"Report"}, nil, "confirm drag Report called to delete it"},
+		"a part of a canvas":       {`{"action":"click","view":"v1","x":1,"y":1,"element":"Buy 500 gems"}`, []string{"Game board"}, nil, "confirm click Game board called Buy 500 gems"},
+		"a scroll":                 {`{"action":"scroll","view":"v1","dy":-300}`, nil, nil, ""},
+		"a scroll over the button": {`{"action":"scroll","view":"v1","dy":300,"element":"Send"}`, []string{"Send"}, nil, ""},
+	} {
+		var h Hand
+		screen := &clickScreen{labels: tc.labels, ends: tc.ends, press: Result{Result: Done}}
+		h.Begin("a", screen)
+		e := Event{Request: "a", Name: "act"}
+		if err := json.Unmarshal([]byte(tc.arguments), &e.Arguments); err != nil {
+			t.Fatal(err)
+		}
+		if got := outcome(&h, e).(Result); got != (Result{Result: Done, Confirmed: tc.ask != ""}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+		asked := slices.IndexFunc(screen.steps, func(s string) bool { return strings.HasPrefix(s, "confirm") })
+		if (asked >= 0) != (tc.ask != "") || asked >= 0 && screen.steps[asked] != tc.ask {
+			t.Errorf("%s: steps %q, want %q", name, screen.steps, tc.ask)
+		}
+		sent, err := json.Marshal(struct {
+			proto.ScreenTargetParams
+			Element string `json:"element,omitempty"`
+		}{screen.act, e.Arguments.Element})
+		if err != nil || !sameJSON(t, sent, []byte(tc.arguments)) {
+			t.Errorf("%s: the screen got %s, %v", name, sent, err)
+		}
+	}
+}
+
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y map[string]any
+	if err := errors.Join(json.Unmarshal(a, &x), json.Unmarshal(b, &y)); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// An unsure drag to Delete blocks the same drag, but not a click on what it took there.
+func TestHandRepeatsNoUnsureDrag(t *testing.T) {
+	var h Hand
+	screen := &clickScreen{labels: []string{"Report"}, ends: []string{"Delete"}, press: Result{Result: Unsure}}
+	h.Begin("a", screen)
+	drag := clicking("v1", "")
+	drag.Arguments.Action = proto.ScreenDrag
+	if got := outcome(&h, drag).(Result); got.Result != Unsure {
+		t.Fatalf("the first drag: %+v", got)
+	}
+	if got := outcome(&h, drag).(Result); got.Result != Refused {
+		t.Errorf("the second drag: %+v", got)
+	}
+	screen.ends = []string{"Archive"}
+	if got := outcome(&h, drag).(Result); got.Result != Unsure {
+		t.Errorf("a drag to another place: %+v", got)
+	}
+	screen.labels, screen.ends, screen.press = []string{"Report"}, nil, Result{Result: Done}
+	if got := outcome(&h, clicking("v1", "")).(Result); got.Result != Done {
+		t.Errorf("a click on the report: %+v", got)
+	}
+}
+
+// An unsure press of one part of a canvas does not block the others, which have the same name on the screen.
+func TestHandCanvasParts(t *testing.T) {
+	var h Hand
+	screen := &clickScreen{labels: []string{"Game board"}, press: Result{Result: Unsure}}
+	h.Begin("a", screen)
+	x := 1.0
+	for i, tc := range []struct{ element, want string }{{"Buy 500 gems", Unsure}, {"buy 500 gems", Refused}, {"Close", Unsure}} {
+		e := clicking("v1", tc.element)
+		e.Arguments.Control, e.Arguments.X, e.Arguments.Y = 0, &x, &x
+		if got := outcome(&h, e).(Result); got.Result != tc.want {
+			t.Errorf("click %d: %+v, want %s", i+1, got, tc.want)
+		}
 	}
 }
 

@@ -9,7 +9,7 @@ The small Swift process VoxtNew runs beside its window, for what MyGo cannot do 
 - **browser URLs**: the front tab's URL from the Accessibility tree only, with no Automation consent to ask (`browser.url`), and the apps to pick from for app enhancement (`app.list`) with their icons (`app.icons`);
 - **a window's picture**: a JPEG of the window the user speaks into, for a language model that reads images, only when the user turned that on (`screen.window`, Screen Recording);
 - **the screen in front**: the display as a JPEG without Voxt's windows, and the controls of the window in front, for a model that works on the screen (`screen.look`, Accessibility and Screen Recording);
-- **acts on it**: a click on a listed control, text into the focused field, keys, and opening an app; each done once, and never after the user clicked, typed or scrolled (`screen.watch`, `screen.target`, `screen.act`, Accessibility);
+- **acts on it**: a click, a double click, a drag or a scroll, on a listed control or a point, text into the focused field, keys, and opening an app; each done once, and never after the user clicked, typed or scrolled (`screen.watch`, `screen.target`, `screen.act`, Accessibility);
 - **the clipboard's picture**: a JPEG of the copied image, for Rewrite's language model, only when the user turned that on (`clipboard.image`);
 - **permissions**: Microphone, Accessibility, Speech Recognition, Screen Recording and System Audio Recording as the helper sees them, and macOS's prompts (`permissions.*`);
 - **the output's mute**: the default output device's mute while VoxtNew records (`output.*`), the mutes it made kept in a journal and undone when the app goes away, before sleep, or by the next helper.
@@ -37,6 +37,8 @@ helper/
     InputRules.swift              screen.act: which focus takes text, what Return presses, reading text back, app names, held keys
     KeyCombo.swift                screen.act: the names of keys and shortcuts
     KeyLayout.swift               screen.act: which key types a character on the current layout
+    PointerRules.swift            screen.act by position: what is asked for, what is at a point, whether the pixels are as in the look
+    PointerRun.swift              the pace of a click, a drag and a scroll; the button always comes up
     OutputMute.swift              the output's claims and their journal (MuteClaims), the watch's changes
   Sources/VoxtNewHelper/    the executable:
     main.swift, Server.swift      stdin/stdout, hello, routing, the capture job, slow-request lines
@@ -48,9 +50,10 @@ helper/
     AppIcons.swift                app.icons: apps' icons as PNGs
     ScreenWindow.swift            screen.window: a JPEG of an app's front window (ScreenCaptureKit)
     ScreenLook.swift              screen.look: the controls (AX) and the display's picture
-    ScreenAct.swift               screen.target and screen.act: the checks, the press action and the mouse click
+    ScreenAct.swift               screen.target and screen.act: the checks and the press action
     ScreenCheck.swift             screen.act: the control (AX) and the display's picture before and after an act
     ScreenInput.swift             screen.target and screen.act: text, keys, opening apps
+    MouseEvents.swift             screen.act: the mouse events
     InputWatch.swift              screen.watch: the user's own input
     ClipboardImage.swift          clipboard.image: the copied image as a JPEG
     Permissions.swift             Microphone, Accessibility, Speech Recognition, Screen Recording, System Audio Recording

@@ -44,23 +44,29 @@ type ScreenWatchParams struct {
 // ScreenTargetParams asks what an action would do and press. It holds all of
 // the action, so that screen.act does what the user allowed. Nothing is done.
 type ScreenTargetParams struct {
-	View    string `json:"view"`              // the newest screen.look's; ScreenKey and ScreenOpenApp may have none
-	Action  string `json:"action"`            // ScreenClick and the others below
-	Control int    `json:"control,omitempty"` // of a click: its number in that look, from 1
-	Text    string `json:"text,omitempty"`    // of ScreenType
-	Key     string `json:"key,omitempty"`     // of ScreenKey: "Command+l", "ArrowRight+d"
-	MS      int    `json:"ms,omitempty"`      // of ScreenKey: how long it is held, 1 to 3000
-	Name    string `json:"name,omitempty"`    // of ScreenOpenApp
-	Front   int    `json:"front,omitempty"`   // of ScreenKey without a view: the process that must be in front
+	View    string         `json:"view"`              // the newest screen.look's; ScreenKey and ScreenOpenApp may have none
+	Action  string         `json:"action"`            // ScreenClick and the others below
+	Control int            `json:"control,omitempty"` // of a click: its number in that look, from 1
+	X       *float64       `json:"x,omitempty"`       // of a click without Control, or of a scroll: 0 to 1000 on the display
+	Y       *float64       `json:"y,omitempty"`
+	Strokes [][][2]float64 `json:"strokes,omitempty"` // of a drag: at most 10, with 2048 points [x, y] in all
+	DY      int            `json:"dy,omitempty"`      // of a scroll: pixels, positive is down
+	Text    string         `json:"text,omitempty"`    // of ScreenType
+	Key     string         `json:"key,omitempty"`     // of ScreenKey: "Command+l", "ArrowRight+d"
+	MS      int            `json:"ms,omitempty"`      // of ScreenClick and ScreenKey: how long it is held, 1 to 3000
+	Name    string         `json:"name,omitempty"`    // of ScreenOpenApp
+	Front   int            `json:"front,omitempty"`   // of ScreenKey without a view: the process that must be in front
 }
 
 // ScreenTargetResult is what the action would press, for the app to judge
 // before it asks for screen.act. Without Target, Result says why not.
 type ScreenTargetResult struct {
 	Target string `json:"target,omitempty"` // for one screen.act; the next screen.look or screen.target drops it
-	// The full names of the control and of what is around it. For Return and
-	// Space: of the focus and of the window's default button.
+	// The full names of the control and of what is around it; of a drag,
+	// where the strokes start. For Return and Space: of the focus and of the
+	// window's default button.
 	Labels   []string `json:"labels,omitempty"`
+	Ends     []string `json:"ends,omitempty"`     // of ScreenDrag: the names where the strokes end
 	Editable bool     `json:"editable,omitempty"` // of ScreenKey: the focus is in a text field that can be edited
 	// What a click or a key presses in a web page. Absent outside a page, or if the page has no web address.
 	Presses []ScreenPressed `json:"presses,omitempty"`
@@ -104,10 +110,13 @@ type ScreenActResult struct {
 
 // The actions of screen.target.
 const (
-	ScreenClick   = "click"
-	ScreenType    = "type"     // a paste at the focus
-	ScreenKey     = "key"      // keys, all down together
-	ScreenOpenApp = "open_app" // open an app and wait until it is in front
+	ScreenClick       = "click"
+	ScreenDoubleClick = "double_click"
+	ScreenDrag        = "drag"
+	ScreenScroll      = "scroll"
+	ScreenType        = "type"     // a paste at the focus
+	ScreenKey         = "key"      // keys, all down together
+	ScreenOpenApp     = "open_app" // open an app and wait until it is in front
 )
 
 // What an act came to.

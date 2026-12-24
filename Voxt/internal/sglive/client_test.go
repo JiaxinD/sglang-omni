@@ -50,7 +50,7 @@ func (s *recordedScreen) Keyboard(context.Context)    {}
 func (s *recordedScreen) Target(context.Context, proto.ScreenTargetParams) proto.ScreenTargetResult {
 	return proto.ScreenTargetResult{Target: "t1"}
 }
-func (s *recordedScreen) Press(context.Context, string) Result { return s.next }
+func (s *recordedScreen) Press(context.Context, string, string) Result { return s.next }
 
 // Type waits until it is cancelled if the recording says that it was. The hand
 // has to know why.

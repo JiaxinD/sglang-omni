@@ -18,7 +18,7 @@ const (
 // wrong says why the Hand does not begin a, or "".
 func (a Act) wrong() string {
 	switch a.Action {
-	case proto.ScreenClick:
+	case proto.ScreenClick, proto.ScreenDoubleClick, proto.ScreenDrag, proto.ScreenScroll:
 	case proto.ScreenType:
 		if utf8.RuneCountInString(a.Text) > maxTyped {
 			return "The text is too long to type."
@@ -47,8 +47,8 @@ func (a Act) wrong() string {
 func (a Act) params() proto.ScreenTargetParams {
 	p := proto.ScreenTargetParams{Action: a.Action, View: a.View}
 	switch a.Action {
-	case proto.ScreenClick:
-		p.Control = a.Control
+	case proto.ScreenClick, proto.ScreenDoubleClick, proto.ScreenDrag, proto.ScreenScroll:
+		p.Control, p.X, p.Y, p.Strokes, p.DY, p.MS = a.Control, a.X, a.Y, a.Strokes, a.DY, a.MS
 	case proto.ScreenType:
 		p.Text = a.Text
 	case proto.ScreenKey:
@@ -75,13 +75,18 @@ func (a Act) judge(target proto.ScreenTargetResult, looked Look) (j judgement) {
 	}
 	on := checkoutPress(target.Presses)
 	switch a.Action {
-	case proto.ScreenClick:
+	case proto.ScreenDrag:
+		return a.judgeDrag(target, looked)
+	case proto.ScreenClick, proto.ScreenDoubleClick:
 		label := a.Element
 		if len(target.Labels) > 0 {
 			label = target.Labels[0]
 		}
 		if Risky(target.Labels, a.Element) {
 			j.Action, j.What, j.final = a.Action, askText(label, target.Labels), true
+			if len(target.Labels) > 0 && !Risky(target.Labels, "") {
+				j.Said = shortLabel(a.Element)
+			}
 		} else if on != nil {
 			label = on.Name // not the group around the button
 			if j.Checkout, j.Unnamed = true, on.Name == ""; j.Unnamed {
@@ -89,7 +94,14 @@ func (a Act) judge(target proto.ScreenTargetResult, looked Look) (j judgement) {
 			}
 			j.Action, j.What = a.Action, shortLabel(label)
 		} else if looked.changesSecurity(a, target) {
-			j.Action, j.What = a.Action, looked.settingText(label)
+			if j.Action = a.Action; len(target.Labels) > 0 {
+				j.What = looked.settingText(label)
+			} else {
+				j.Said = shortLabel(a.Element)
+			}
+		}
+		if j.Said != "" && a.Control == 0 {
+			label = a.Element // one name can be that of a whole canvas
 		}
 		j.again = append(j.again, sameLabel(label))
 		if len(target.Labels) > 0 && leaves.MatchString(label) {
@@ -118,12 +130,36 @@ func (a Act) judge(target proto.ScreenTargetResult, looked Look) (j judgement) {
 				j.What += " (" + about + ")"
 			}
 		}
-	default: // text and apps press nothing
+	default: // a scroll presses nothing, whatever the pointer is on
 		return judgement{}
 	}
 	if j.Checkout {
 		// Note (Jiaxin Deng): each step of a checkout has its Continue, and the user is asked about every one anyway.
 		j.again = nil
+	}
+	return j
+}
+
+// judgeDrag judges a drag by the names where its strokes start and end.
+func (a Act) judgeDrag(target proto.ScreenTargetResult, looked Look) (j judgement) {
+	names := slices.Concat(target.Labels, target.Ends)
+	if Risky(names, a.Element) {
+		j.Action, j.What, j.To, j.final = a.Action, dragText(target.Labels), dragText(target.Ends), true
+		if len(names) == 0 {
+			j.What = shortLabel(a.Element)
+		} else if !Risky(names, "") {
+			j.Said = shortLabel(a.Element)
+		}
+	} else if looked.changesSecurity(a, target) {
+		j.Action, j.What, j.To = a.Action, dragText(target.Labels), dragText(target.Ends)
+		if len(names) == 0 {
+			j.Said = shortLabel(a.Element)
+		}
+	}
+	// To Delete is not the same as from there.
+	j.again = []string{sameLabel("drag " + strings.Join(target.Labels, "\n") + "\nto\n" + strings.Join(target.Ends, "\n"))}
+	if len(names) == 0 || j.Said != "" {
+		j.again[0] += "\n" + sameLabel(a.Element)
 	}
 	return j
 }
@@ -152,7 +188,7 @@ func (h *Hand) act(ctx context.Context, screen Screen, e Event) Result {
 	}
 	h.mu.Lock()
 	looked := h.looked
-	if h.moved && e.Arguments.Action != proto.ScreenClick { // the helper finds a listed control again, but not the page of a key
+	if h.moved && e.Arguments.Control == 0 { // the helper finds a listed control again, but not the page of a key or a place
 		looked.Title = ""
 	}
 	h.moved = true
@@ -163,7 +199,7 @@ func (h *Hand) act(ctx context.Context, screen Screen, e Event) Result {
 		return Result{Result: Refused, Message: "This may have been done already. It is not repeated."}
 	}
 	if j.Action == "" {
-		return screen.Press(ctx, target.Target)
+		return screen.Press(ctx, e.Arguments.Action, target.Target)
 	}
 	if err := h.confirm(ctx, screen, j); err != nil {
 		return refusedFor(err)
@@ -171,7 +207,7 @@ func (h *Hand) act(ctx context.Context, screen Screen, e Event) Result {
 	if !ready() {
 		return Result{Result: Refused, Confirmed: j.final}
 	}
-	result := screen.Press(ctx, target.Target)
+	result := screen.Press(ctx, e.Arguments.Action, target.Target)
 	// Note (Jiaxin Deng): the model takes a confirmed act for one that is over, but each step of a checkout has its Continue,
 	// and a switch can be turned back.
 	result.Confirmed = j.final

@@ -79,23 +79,26 @@ Prefer keyboard shortcuts to clicking menus.
 Asked to play, you play: opening the game is not the end. Playing has no natural end, so it is never done: every turn
 write {calls} key lines chosen from the board in the screenshot, until the user says otherwise. Asked to play
 until something ends (a fight, a level), write done only once the screenshot shows it over; on the opponent's turn, wait."""
-# TODO (Jiaxin Deng): click by position, double-click, drag and scroll, each once the client can do it.
 CLIENT_LINES = """You control a {computer} for a user who talks to you by voice.
 {rules}
 open NAME            open or switch to an application, for example open {editor}
-click #N             click control N of the Controls list
+click #N             click control N of the Controls list; use it whenever the target is listed, it never misses
+click X Y NAME       click by position, only for things the list does not have
+double #N | double X Y NAME      double-click
+drag #N X2 Y2 | drag X1 Y1 X2 Y2 NAME   drag to X2 Y2
 type TEXT            types literal single-line TEXT at the cursor; no JSON quotes or escapes
 type_json JSON_STRING    types one complete decoded JSON string at the cursor, preserving whitespace; encode newlines as \\n and quotes as \\"; e.g. type_json "Quiz\\nquestion 1 of 5"; split long text into short complete type_json chunks
 enter
 key KEY              a key or a combination, for example {shortcuts}, ArrowLeft
+scroll X Y DY        scrolls what is at X Y by DY pixels (positive down, negative up, for example scroll 640 400 500); no click is needed first
 wait                 the screen is busy (loading, an animation); you look again in a moment
 progress TEXT        give the user an important update, then continue
 question TEXT        ask for missing information, then wait for the reply
 done ANSWER          the request is finished; ANSWER is one short sentence for the user
 ignore               the user's words are not a request for the computer
 Typing goes to the field that has the focus: click a field first, or focus it with a shortcut. Prefer keyboard shortcuts to clicking menus.
-You can only click what the Controls list has. You cannot double-click, right-click, drag, scroll or click with a key
-held yet. If the request needs that and nothing else does the same, write done and tell the user what you could not do."""
+You cannot right-click or click with a key held yet. If the request needs that and nothing else does the same, write
+done and tell the user what you could not do."""
 # After every other line, like hold: a form in the command list makes Qwen fail ordinary tasks.
 HELD_CLICK_RULE = """
 To select several items of a list together, hold a key during the click: click {key} X Y NAME adds one item to the selection, click Shift X Y NAME selects everything from the last clicked item to this one."""

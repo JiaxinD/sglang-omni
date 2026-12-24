@@ -37,7 +37,7 @@ func (f *fake) screenLook(m proto.Message) {
 	}
 	f.result(m.ID, proto.ScreenLookResult{
 		View: fmt.Sprintf("view-%d", look), Window: fmt.Sprintf("window-%d", app.PID), App: app.Name, Title: "Form",
-		Size: [2]float64{1440, 900}, ImageSize: [2]int{1280, 800},
+		Size: screenSize, ImageSize: [2]int{1280, 800},
 		Controls: screenControls,
 		JPEG:     Shot(app.PID),
 	})
@@ -59,6 +59,8 @@ func (f *fake) asks(looks int) bool {
 	after, err := strconv.Atoi(f.opts["system-prompt"])
 	return err == nil && looks >= after
 }
+
+var screenSize = [2]float64{1440, 900}
 
 var screenControls = []proto.ScreenControl{
 	{Role: "field", Name: "Note", Rect: [4]float64{100, 100, 500, 130}},
@@ -149,29 +151,27 @@ func (f *fake) screenTarget(p proto.ScreenTargetParams) (found proto.ScreenTarge
 			}
 		}
 		return proto.ScreenTargetResult{Result: proto.ScreenFailed, Message: "There is no app of that name"}, ""
-	case proto.ScreenClick:
-		if p.Control < 1 || p.Control > len(screenControls) {
-			return found, "No such control in this view"
-		}
-		found.Labels = []string{screenControls[p.Control-1].Name}
-		if page := f.opts["screen-page"]; page != "" {
+	default:
+		found.Labels, found.Ends, wrong = pointed(p)
+		click := p.Action == proto.ScreenClick || p.Action == proto.ScreenDoubleClick
+		if page := f.opts["screen-page"]; page != "" && click && wrong == "" && found.Labels == nil {
 			start := proto.ScreenPressed{Control: proto.ScreenButton, Name: "Start", Pages: []string{page}}
 			if f.opts["screen-icon"] != "" {
 				start.Name = ""
+			} else {
+				found.Labels = []string{start.Name}
 			}
 			found.Presses = []proto.ScreenPressed{start}
 		}
-	default:
-		return found, "Unknown action"
 	}
-	return found, ""
+	return found, wrong
 }
 
 // screenDone is what an act that works comes to. change is what the comparison
 // shows, empty if nobody could compare: typed text is read back instead, and an
 // app that opened is only waited for.
 func screenDone(p proto.ScreenTargetParams, change string) proto.ScreenActResult {
-	done := proto.ScreenActResult{Result: proto.ScreenDone, Via: "ax", Change: change}
+	done := proto.ScreenActResult{Result: proto.ScreenDone, Via: "mouse", Change: change}
 	switch {
 	case p.Action == proto.ScreenOpenApp:
 		return proto.ScreenActResult{Result: proto.ScreenDone, Via: "app"}
@@ -179,11 +179,57 @@ func screenDone(p proto.ScreenTargetParams, change string) proto.ScreenActResult
 		return proto.ScreenActResult{Result: proto.ScreenDone, Via: "key", Change: proto.ScreenSeen, Checked: "value"}
 	case p.Action == proto.ScreenKey:
 		done.Via = "key"
+	case p.Action == proto.ScreenClick && p.Control != 0 && p.MS == 0:
+		done.Via = "ax"
 	}
 	if change == proto.ScreenSeen {
 		done.Checked = "control"
 	}
 	return done
+}
+
+// pointed is what the pointer reaches with p, or what is wrong with p.
+func pointed(p proto.ScreenTargetParams) (labels, ends []string, wrong string) {
+	click := p.Action == proto.ScreenClick || p.Action == proto.ScreenDoubleClick
+	switch {
+	case p.MS != 0 && p.Action != proto.ScreenClick:
+		return nil, nil, "Only a click takes ms"
+	case p.MS < 0 || p.MS > 3000:
+		return nil, nil, "ms must be 1 to 3000"
+	case click && p.Control != 0 && (p.X != nil || p.Y != nil):
+		return nil, nil, "A click takes control, or x and y"
+	case click && p.X != nil && p.Y != nil:
+		return labelsAt([2]float64{*p.X, *p.Y}), nil, ""
+	case click && (p.Control < 1 || p.Control > len(screenControls)):
+		return nil, nil, "No such control in this view"
+	case click:
+		return []string{screenControls[p.Control-1].Name}, nil, ""
+	case p.Action == proto.ScreenDrag && len(p.Strokes) > 0:
+		for _, stroke := range p.Strokes {
+			if len(stroke) < 2 {
+				return nil, nil, "A stroke needs 2 points"
+			}
+			labels = append(labels, labelsAt(stroke[0])...)
+			ends = append(ends, labelsAt(stroke[len(stroke)-1])...)
+		}
+		return labels, ends, ""
+	case p.Action == proto.ScreenScroll && (p.Control != 0 || (p.X == nil) != (p.Y == nil)):
+		return nil, nil, "A scroll takes x and y, or neither"
+	case p.Action == proto.ScreenScroll && p.DY != 0:
+		return nil, nil, ""
+	}
+	return nil, nil, "Unknown action"
+}
+
+// labelsAt is the name of the control at a point of 0 to 1000 on the display.
+func labelsAt(point [2]float64) []string {
+	x, y := point[0]/1000*screenSize[0], point[1]/1000*screenSize[1]
+	for _, c := range screenControls {
+		if c.Rect[0] <= x && x < c.Rect[2] && c.Rect[1] <= y && y < c.Rect[3] {
+			return []string{c.Name}
+		}
+	}
+	return nil
 }
 
 // screenAct runs under fake.mu.

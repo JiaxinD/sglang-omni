@@ -81,9 +81,16 @@ final class PageRulesTests: XCTestCase {
 
     // MARK: The check at the press
 
-    private func click(_ nodes: [String: Node]) throws -> PressFound {
-        let listed = ListedControl(control: ScreenControl(role: "button", name: "Start", rect: [100, 100, 140, 120]), element: "start")
-        return try PressRules.find(listed, in: Tree(nodes: nodes), display: display, hit: { _ in "text" }).get()
+    private let place = PointerPlace(point: CGPoint(x: 120, y: 110), owner: WindowOwner(pid: 5, name: "Safari"), app: 5, hide: 9)
+
+    private func click(_ nodes: [String: Node]) throws -> SpotFound<String> {
+        let listed = ListedControl(control: ScreenControl(role: "button", name: "Start", rect: [100, 100, 140, 120]), element: "start", inPage: true)
+        let tree = Tree(nodes: nodes)
+        return SpotFound(try PressRules.find(listed, in: tree, display: display, hit: { _ in "text" }).get(), element: "start")
+    }
+
+    private func point(_ nodes: [String: Node], hit: String = "text") throws -> SpotFound<String> {
+        try PointerRules.reach(place, [], acted: false, presses: true, in: Tree(nodes: nodes), display: display, hit: { _ in hit }, pid: { _ in 5 }).get()
     }
 
     /// The names stay the same, but the page is another one than the app judged.
@@ -91,19 +98,45 @@ final class PageRulesTests: XCTestCase {
         for (why, url, allowed) in [("the same", shop + "?token=other", true), ("another", "https://shop.test/checkout", false), ("none by now", nil, true)] {
             var after = nodes
             after["web"]!.url = url
-            XCTAssertEqual(try click(nodes).presses, [button("Start", shop)])
-            XCTAssertEqual(PressRules.judged(try click(after).presses, by: try click(nodes).presses), allowed, why)
+            for found in [click, { try self.point($0) }] {
+                XCTAssertEqual(try found(nodes).presses, [button("Start", shop)])
+                XCTAssertEqual(PointerRules.same(try found(after), as: try found(nodes), nested: true, in: Tree(nodes: after)), allowed, why)
+            }
         }
         var before = nodes
         before["web"]!.url = nil
-        XCTAssertFalse(PressRules.judged(try click(nodes).presses, by: try click(before).presses), "it had no address")
+        XCTAssertFalse(PointerRules.same(try click(nodes), as: try click(before), nested: true, in: Tree(nodes: nodes)), "it had no address")
         XCTAssertTrue(PressRules.judged([ScreenPressed](), by: []))
+    }
+
+    func testAListedButtonBehindAGroup() throws {
+        let listed = ListedControl(control: ScreenControl(role: "button", name: "Start", rect: [100, 100, 140, 120]), element: "start", inPage: true)
+        let found = try PointerRules.reach(place, [listed], acted: false, presses: true, in: Tree(nodes: nodes), display: display, hit: { _ in "group" }, pid: { _ in 5 }).get()
+        XCTAssertEqual(found.presses, [button("Start", shop)])
+    }
+
+    /// The hit test answers with the group around both, so either can take the press.
+    func testAButtonUnderASmallerControl() throws {
+        var nodes = nodes
+        nodes["back"] = Node(role: "AXButton", name: "Back", parent: "group")
+        func listed(_ element: String, _ role: String, _ name: String, _ rect: [Double]) -> ListedControl<String> {
+            ListedControl(control: ScreenControl(role: role, name: name, rect: rect), element: element, inPage: true)
+        }
+        let start = listed("start", "button", "Start", [100, 100, 300, 140])
+        let back = listed("back", "button", "Back", [110, 105, 150, 125]), terms = listed("link", "link", "Terms", [110, 105, 150, 125])
+        func reach(_ controls: [ListedControl<String>], hit: String, presses: Bool = true) throws -> [ScreenPressed] {
+            try PointerRules.reach(place, controls, acted: false, presses: presses, in: Tree(nodes: nodes), display: display, hit: { _ in hit }, pid: { _ in 5 }).get().presses
+        }
+        XCTAssertEqual(try reach([start, back], hit: "group"), [button("Back", shop), button("Start", shop)])
+        XCTAssertEqual(try reach([start, terms], hit: "group"), [button("Start", shop)])
+        XCTAssertEqual(try reach([start, back], hit: "back"), [button("Back", shop)], "the app says which one")
+        XCTAssertEqual(try reach([start, back], hit: "group", presses: false), [], "a drag")
     }
 
     // MARK: What the app gets to judge
 
     func testTheAnswerHasThePresses() throws {
-        let clicked = ScreenTargetResult(target: "t", try click(nodes))
+        let clicked = ScreenTargetResult(target: "t", [try click(nodes)])
         XCTAssertEqual(clicked.labels, ["Start"])
         XCTAssertEqual(clicked.presses, [button("Start", shop)])
         for (key, focus, presses) in [
@@ -116,6 +149,14 @@ final class PageRulesTests: XCTestCase {
             XCTAssertEqual(answer.presses, presses, "\(key) in \(focus)")
             XCTAssertEqual(answer.labels == nil, key == "Tab", key)
             XCTAssertEqual(answer.editable, true)
+        }
+    }
+
+    func testOnlyAClickIsJudgedByThePage() throws {
+        for (action, presses) in ["click": true, "double_click": true, "drag": false] {
+            let drag = action == "drag"
+            let p = ScreenTargetParams(view: "v", action: action, x: drag ? nil : 1, y: drag ? nil : 1, strokes: drag ? [[[1, 1], [2, 2]]] : nil)
+            XCTAssertEqual(try PointerPlan(p, controls: 0, display: display).presses, presses, action)
         }
     }
 }

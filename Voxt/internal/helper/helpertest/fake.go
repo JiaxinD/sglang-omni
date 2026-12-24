@@ -103,8 +103,8 @@ package helpertest
 //	screen-act=R     screen.act comes to R (default done): user_input (the user's input
 //	                 comes first, with screen.userInput), hang (until job.cancel),
 //	                 or seen or none (done, with that change)
-//	screen-page=URL  a click on any control of the look presses the button Start of
-//	                 the page URL too
+//	screen-page=URL  screen.target finds the button Start of the page URL where nothing
+//	                 is listed
 //	screen-icon=1    that button has no name
 //	clipboard-image  clipboard.image answers ClipImage (else no picture)
 //	clipboard-too-large  clipboard.image rejects the source as too large

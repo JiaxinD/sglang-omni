@@ -32,6 +32,7 @@ public struct ScreenMiss: Error, Equatable, Sendable {
     public static let moved = ScreenMiss(result: ScreenOutcome.viewChanged, message: "The control moved away or changed")
     public static let covered = ScreenMiss(result: ScreenOutcome.viewChanged, message: "Something covers the control")
     public static let relabelled = ScreenMiss(result: ScreenOutcome.viewChanged, message: "What is at the control changed since screen.target")
+    public static let unsettled = ScreenMiss(result: ScreenOutcome.viewChanged, message: "The page keeps changing at that point")
     public static let disabled = ScreenMiss(result: ScreenOutcome.failed, message: "The control is disabled")
     public static let noPress = ScreenMiss(result: ScreenOutcome.failed, message: "The control has no press action that can be used")
     public static let unanswered = ScreenMiss(result: ScreenOutcome.failed, message: "The app did not answer in time")
@@ -65,22 +66,23 @@ public enum PressRules {
     static let pressedRoles: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton"]
 
     /// Where and how to press a listed control now, or why not. hit answers
-    /// what is at a point. chromium: the app draws its pages with Chromium.
-    public static func find<T: PressTree>(_ listed: ListedControl<T.Element>, in tree: T, display: CGRect, chromium: Bool = false,
+    /// what is at a point. mouse: its press action is not enough. chromium: the
+    /// app draws its pages with Chromium.
+    public static func find<T: PressTree>(_ listed: ListedControl<T.Element>, in tree: T, display: CGRect, mouse: Bool = false, chromium: Bool = false,
                                           hit: (CGPoint) -> T.Element?) -> Result<PressFound, ScreenMiss> {
         let element = listed.element
         guard let place = tree.rect(element), place.size.width > 0, place.size.height > 0,
-              ScreenRules.kind(role: role(element, in: tree), subrole: tree.string(element, "AXSubrole") ?? "") == listed.control.role,
-              label(element, in: tree) == listed.control.name else { return .failure(.moved) }
+              isNamed(listed, in: tree) else { return .failure(.moved) }
         guard (tree.number(element, "AXEnabled") ?? 1) != 0 else { return .failure(.disabled) }
         let point = CGPoint(x: place.midX, y: place.midY)
         guard display.contains(point) else { return .failure(.moved) }
         guard let found = hit(point), let way = judge(found, listed, in: tree) else { return .failure(.covered) }
+        let mouse = mouse || chromium && isPageButton(listed, hit: found, in: tree)
         let actions = tree.actions(element)
         let via: String
-        if chromium, isPageButton(listed, hit: found, in: tree) {
+        if mouse, way != .labelled {
             via = ScreenVia.mouse
-        } else if case .names(let names) = actions, names.contains("AXPress") {
+        } else if !mouse, case .names(let names) = actions, names.contains("AXPress") {
             via = ScreenVia.ax
         } else if actions == .unreadable || way == .labelled {
             // A click would land on the label's element, not on the control.
@@ -109,6 +111,13 @@ public enum PressRules {
         return !names.contains("AXPress")
     }
 
+    /// Whether the element still has the role and the name of the look.
+    static func isNamed<T: ScreenTree>(_ listed: ListedControl<T.Element>, in tree: T) -> Bool {
+        let element = listed.element
+        return ScreenRules.kind(role: role(element, in: tree), subrole: tree.string(element, "AXSubrole") ?? "") == listed.control.role
+            && label(element, in: tree) == listed.control.name
+    }
+
     public static func distinct(_ labels: [String]) -> [String] {
         labels.reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     }
@@ -116,24 +125,27 @@ public enum PressRules {
     /// Whether every label, or press in a page, found now was among those the app judged.
     public static func judged<Found: Hashable>(_ now: [Found], by then: [Found]) -> Bool { Set(now).isSubset(of: then) }
 
-    /// What is at a point of a Chromium window, or nil while the answers
+    /// What is at a point of a Chromium window; not sure while the answers
     /// change. wait lets some time pass, and is false when it is over.
     ///
     // Note (Jiaxin Deng): Chromium answers a hit test with the result of an earlier one, and only then asks the page
     // (CachingAsyncHitTest). So the first answer can be a button that a dialog covers by now.
-    public static func settled<T: PressTree>(in tree: T, hit: () -> T.Element?, wait: () -> Bool) -> T.Element? {
+    public static func settled<T: PressTree>(in tree: T, hit: () -> T.Element?, wait: () -> Bool) -> (hit: T.Element?, sure: Bool) {
         _ = hit()
-        var last: T.Element?
+        guard wait() else { return (nil, false) }
+        var last = hit(), agree = false
         while wait() {
             let now = hit()
-            if let last, let now, tree.same(last, now), !isPage(now, in: tree) { return now }
+            agree = now.map { now in last.map { tree.same($0, now) } ?? false } ?? (last == nil)
+            // The whole page, or nothing, is only an answer once the time is over.
+            if agree, let now, !isPage(now, in: tree) { return (now, true) }
             last = now
         }
-        return nil
+        return agree ? (last, true) : (nil, false)
     }
 
     /// Chromium can answer with the whole page before it knows what is there.
-    static func isPage<T: ScreenTree>(_ element: T.Element, in tree: T) -> Bool {
+    public static func isPage<T: ScreenTree>(_ element: T.Element, in tree: T) -> Bool {
         pageRoles.contains(role(element, in: tree))
     }
 
@@ -187,7 +199,7 @@ public enum PressRules {
     /// The labels of an element and of the pressed control around it: a page
     /// can answer with the text or the icon in a button.
     static func pressedLabels<T: PressTree>(_ element: T.Element, in tree: T) -> [String] {
-        var labels = [fullLabel(element, in: tree)]
+        var labels = [fullLabel(element, in: tree), text(element, in: tree)]
         var next: T.Element? = element
         for _ in 0..<maxDepth {
             guard let e = next else { break }
@@ -200,6 +212,21 @@ public enum PressRules {
             next = tree.parent(e)
         }
         return labels
+    }
+
+    /// The words of a page's plain text, or of a group with nothing else in
+    /// it, which have no name of their own; never what a field holds.
+    private static func text<T: PressTree>(_ element: T.Element, in tree: T) -> String {
+        var words = element
+        if role(element, in: tree) == "AXGroup", let children = tree.elements(element, "AXChildren"), children.count == 1 { words = children[0] }
+        guard role(words, in: tree) == "AXStaticText", tree.element(words, "AXEditableAncestor") == nil else { return "" }
+        var next = tree.parent(words)
+        for _ in 0..<maxDepth {
+            guard let e = next, !pageRoles.contains(role(e, in: tree)) else { break }
+            if FieldRules.isText(e, in: tree) { return "" }
+            next = tree.parent(e)
+        }
+        return ScreenRules.oneLine(tree.string(words, "AXValue") ?? "", limit: .max)
     }
 
     private static func role<T: ScreenTree>(_ element: T.Element, in tree: T) -> String { tree.string(element, "AXRole") ?? "" }
@@ -315,8 +342,8 @@ public final class PressGate: @unchecked Sendable {
         return lock.withLock {
             if let why = stop(job) { return why }
             if asks { return ScreenActResult(.systemPrompt) }
-            act?.via = via
-            act?.release = release
+            if let via { act?.via = via }
+            if let release { act?.release = release }
             event()
             return nil
         }

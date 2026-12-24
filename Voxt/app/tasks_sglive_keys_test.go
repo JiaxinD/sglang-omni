@@ -105,10 +105,13 @@ func TestSGLiveStopsAKey(t *testing.T) {
 func TestSGLiveTellsTheChangeOfEveryAct(t *testing.T) {
 	const seen = `{"result":"done","change":"seen","checked":"control"}`
 	for name, tc := range map[string]struct{ act, output string }{
-		"a click": {`{"action": "click", "view": "view-1", "control": 2}`, seen},
-		"a key":   {`{"action": "key", "view": "view-1", "key": "Command+l"}`, seen},
-		"text":    {`{"action": "type", "view": "view-1", "text": "hello"}`, `{"result":"done","change":"seen","checked":"value"}`},
-		"an app":  {`{"action": "open_app", "name": "TextEdit"}`, `{"result":"done"}`},
+		"a position":     {`{"action": "click", "view": "view-1", "x": 700, "y": 700}`, seen},
+		"a double click": {`{"action": "double_click", "view": "view-1", "control": 2}`, seen},
+		"a drag":         {`{"action": "drag", "view": "view-1", "strokes": [[[700, 700], [800, 800]]]}`, seen},
+		"a scroll":       {`{"action": "scroll", "view": "view-1", "dy": -300}`, seen},
+		"a key":          {`{"action": "key", "view": "view-1", "key": "Command+l"}`, seen},
+		"text":           {`{"action": "type", "view": "view-1", "text": "hello"}`, `{"result":"done","change":"seen","checked":"value"}`},
+		"an app":         {`{"action": "open_app", "name": "TextEdit"}`, `{"result":"done"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, item := speakToSGLive(t, sglivetest.Serve(t, slices.Concat(lookAndAct(t, tc.act), cameTo(tc.output))), sendThe,

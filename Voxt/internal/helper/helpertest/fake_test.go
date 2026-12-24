@@ -198,6 +198,29 @@ func TestScreenPress(t *testing.T) {
 	if m := call("t", proto.MethodScreenTarget, proto.ScreenTargetParams{Action: proto.ScreenKey, Key: "Command+a"})[0]; m.Error == nil || m.Error.Code != proto.CodeBadRequest {
 		t.Errorf("a key without a look or an app: %+v", m)
 	}
+	x, y := 500.0, 500.0
+	for name, tc := range map[string]struct {
+		params proto.ScreenTargetParams
+		ok     bool
+	}{
+		"a point":           {proto.ScreenTargetParams{Action: proto.ScreenClick, X: &x, Y: &y}, true},
+		"half a point":      {proto.ScreenTargetParams{Action: proto.ScreenClick, X: &x}, false},
+		"a drag":            {proto.ScreenTargetParams{Action: proto.ScreenDrag, Strokes: [][][2]float64{{{1, 1}, {2, 2}}}}, true},
+		"a dot":             {proto.ScreenTargetParams{Action: proto.ScreenDrag, Strokes: [][][2]float64{{{1, 1}}}}, false},
+		"a drag of nothing": {proto.ScreenTargetParams{Action: proto.ScreenDrag}, false},
+		"a scroll":          {proto.ScreenTargetParams{Action: proto.ScreenScroll, DY: 5}, true},
+		"half a place":      {proto.ScreenTargetParams{Action: proto.ScreenScroll, DY: 5, X: new(float64)}, false},
+		"a scroll nowhere":  {proto.ScreenTargetParams{Action: proto.ScreenScroll}, false},
+		"two places":        {proto.ScreenTargetParams{Action: proto.ScreenClick, Control: 1, X: &x, Y: &y}, false},
+		"a long press":      {proto.ScreenTargetParams{Action: proto.ScreenClick, Control: 1, MS: 3000}, true},
+		"too long a press":  {proto.ScreenTargetParams{Action: proto.ScreenClick, Control: 1, MS: 3001}, false},
+		"a long double":     {proto.ScreenTargetParams{Action: proto.ScreenDoubleClick, Control: 1, MS: 800}, false},
+	} {
+		tc.params.View = "view-2"
+		if m := call("t", proto.MethodScreenTarget, tc.params)[0]; (m.Error == nil) != tc.ok {
+			t.Errorf("%s: %+v", name, m)
+		}
+	}
 
 	call = start(map[string]string{"screen-act": proto.ScreenUserInput})
 	call("1", proto.MethodScreenLook, proto.ScreenLookParams{})

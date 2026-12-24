@@ -20,14 +20,8 @@ import (
 	"github.com/sgl-project/sglang-omni/Voxt/internal/sglive"
 )
 
-const (
-	// sgliveAskWait bounds one short request to the helper.
-	sgliveAskWait = 2 * time.Second
-	// sgliveTargetWait bounds screen.target. A page's tree can take 3 seconds to come.
-	sgliveTargetWait = 6 * time.Second
-	// sglivePressWait bounds one act with the helper's checks. An app may take 12 seconds to open.
-	sglivePressWait = 20 * time.Second
-)
+// sgliveAskWait bounds one short request to the helper.
+const sgliveAskWait = 2 * time.Second
 
 // sgliveWatchState is what the rest of the app needs to know of the watch.
 type sgliveWatchState struct {
@@ -191,8 +185,18 @@ func (s *sgliveScreen) Keyboard(ctx context.Context) {
 	}
 }
 
+// sgliveWaits bounds screen.target and screen.act for one kind of act.
+func sgliveWaits(action string) (target, act time.Duration) {
+	if action == proto.ScreenDrag { // up to 20 ends of strokes; 10 strokes with 2048 points take about 30 seconds
+		return 8 * time.Second, time.Minute
+	}
+	// A page's tree can take 3 seconds to come, and an app may take 12 to open.
+	return 6 * time.Second, 20 * time.Second
+}
+
 func (s *sgliveScreen) Target(ctx context.Context, act proto.ScreenTargetParams) proto.ScreenTargetResult {
-	ctx, done := context.WithTimeout(ctx, sgliveTargetWait)
+	wait, _ := sgliveWaits(act.Action)
+	ctx, done := context.WithTimeout(ctx, wait)
 	defer done()
 	var got proto.ScreenTargetResult
 	if act.Action == proto.ScreenKey && act.View == "" {
@@ -239,15 +243,16 @@ func (s *sgliveScreen) Confirm(ctx context.Context, about sglive.Question) bool 
 	return false
 }
 
-func (s *sgliveScreen) Press(ctx context.Context, target string) sglive.Result {
-	return maybeDone(&s.did.acts, func() sglive.Result { return s.press(ctx, target) })
+func (s *sgliveScreen) Press(ctx context.Context, action, target string) sglive.Result {
+	return maybeDone(&s.did.acts, func() sglive.Result { return s.press(ctx, action, target) })
 }
 
-func (s *sgliveScreen) press(ctx context.Context, target string) sglive.Result {
+func (s *sgliveScreen) press(ctx context.Context, action, target string) sglive.Result {
 	if ctx.Err() != nil {
 		return sglive.Result{Result: sglive.Refused}
 	}
-	ctx, done := context.WithTimeout(ctx, sglivePressWait)
+	_, wait := sgliveWaits(action)
+	ctx, done := context.WithTimeout(ctx, wait)
 	defer done()
 	var got proto.ScreenActResult
 	err := s.a.askHelper(ctx, proto.MethodScreenAct, proto.ScreenActParams{Target: target}, &got)

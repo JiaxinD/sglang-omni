@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sgl-project/sglang-omni/Voxt/internal/harness"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/helper"
@@ -69,19 +70,12 @@ func TestSGLiveClicksHere(t *testing.T) {
 		yes     bool
 		change  string // what the helper sees after the press
 		output  string
-		page    string // of the button Start that the click presses too
-		icon    string // the button has no name
 	}{
-		"a checkbox":        {control: 2, change: proto.ScreenSeen, output: `{"result":"done","change":"seen","checked":"control"}`},
-		"a dead checkbox":   {control: 2, change: proto.ScreenNone, output: `{"result":"done","change":"none"}`},
-		"nobody checked":    {control: 2, output: `{"result":"done"}`},
-		"Send, allowed":     {control: 3, ask: "click Send in Slack", yes: true, change: proto.ScreenSeen, output: `{"result":"done","change":"seen","checked":"control","confirmed":true}`},
-		"Send, not allowed": {control: 3, ask: "click Send in Slack", output: declined},
-		"a checkout page": {control: 2, ask: "click Start in Slack (on a checkout page)", yes: true, output: `{"result":"done"}`,
-			page: "https://checkout.shop.test/start"}, // neither the card nor the gateway gets the address
-		"a button without a name": {control: 2, ask: "click it in Slack (SGLive's words for a button without a name, on a checkout page)", yes: true, output: `{"result":"done"}`,
-			page: "https://checkout.shop.test/start", icon: "1"},
-		"another page": {control: 2, output: `{"result":"done"}`, page: "https://www.shop.test/tickets"},
+		"a checkbox":        {2, "", false, proto.ScreenSeen, `{"result":"done","change":"seen","checked":"control"}`},
+		"a dead checkbox":   {2, "", false, proto.ScreenNone, `{"result":"done","change":"none"}`},
+		"nobody checked":    {2, "", false, "", `{"result":"done"}`},
+		"Send, allowed":     {3, "click Send in Slack", true, proto.ScreenSeen, `{"result":"done","change":"seen","checked":"control","confirmed":true}`},
+		"Send, not allowed": {3, "click Send in Slack", false, "", declined},
 	} {
 		t.Run(name, func(t *testing.T) {
 			came := cameTo(tc.output)
@@ -92,7 +86,7 @@ func TestSGLiveClicksHere(t *testing.T) {
 					`< {"request": "r1", "type": "action_feedback", "action_id": 1, "status": "no_effect", "message": "The screen did not visibly change."}`)
 				details = []string{"click Remember (no change seen)"}
 			}
-			a, item := speakToSGLive(t, sglivetest.Serve(t, slices.Concat(lookAndCall(t, tc.control), came)), sendThe, helpertest.Opt("screen-act", tc.change), helpertest.Opt("screen-page", tc.page), helpertest.Opt("screen-icon", tc.icon))
+			a, item := speakToSGLive(t, sglivetest.Serve(t, slices.Concat(lookAndCall(t, tc.control), came)), sendThe, helpertest.Opt("screen-act", tc.change))
 			if tc.ask != "" {
 				a.pump("the question", func() bool { return item.snap.State == harness.Asking })
 				card := sgliveCard(a, item)
@@ -119,6 +113,48 @@ func TestSGLiveClicksHere(t *testing.T) {
 				defer watch.mu.Unlock()
 				return !watch.on && !a.sgliveTrees
 			})
+		})
+	}
+}
+
+// The pointer goes where no control is listed too. On the fake helper's display,
+// 97, 238 is on Send and 700, 700 on nothing.
+func TestSGLivePointsHere(t *testing.T) {
+	const done, allowed = `{"result":"done"}`, `{"result":"done","confirmed":true}`
+	for name, tc := range map[string]struct {
+		arguments, ask, output string
+		page                   string // of the button Start
+		icon                   string // the button has no name
+	}{
+		"nothing listed":         {arguments: `{"action": "click", "view": "view-1", "x": 700, "y": 700, "element": "the map"}`, output: done},
+		"only the model says it": {arguments: `{"action": "click", "view": "view-1", "x": 76, "y": 178, "element": "Buy 500 gems"}`, ask: "click Remember in Slack (SGLive calls it “Buy 500 gems”)", output: allowed},
+		"on Send":                {arguments: `{"action": "double_click", "view": "view-1", "x": 97, "y": 238, "element": "it"}`, ask: "double click Send in Slack", output: allowed},
+		"a drag to Send":         {arguments: `{"action": "drag", "view": "view-1", "strokes": [[[700, 700], [97, 238]]], "element": "it"}`, ask: "drag something without a name to Send in Slack", output: allowed},
+		"a scroll":               {arguments: `{"action": "scroll", "view": "view-1", "dy": 300}`, output: done},
+		"off the list": {arguments: `{"action": "click", "view": "view-1", "control": 9}`,
+			output: `{"result":"failed","message":"No such control in this view"}`},
+		"a checkout page": {arguments: `{"action": "click", "view": "view-1", "x": 700, "y": 700}`, page: "https://checkout.shop.test/start",
+			ask: "click Start in Slack (on a checkout page)", output: done}, // neither the card nor the gateway gets the address
+		"a button without a name": {arguments: `{"action": "click", "view": "view-1", "x": 700, "y": 700, "element": "the Back arrow"}`,
+			page: "https://checkout.shop.test/start", icon: "1",
+			ask: "click the Back arrow in Slack (SGLive's words for a button without a name, on a checkout page)", output: done},
+		"another page": {arguments: `{"action": "click", "view": "view-1", "x": 700, "y": 700}`, page: "https://www.shop.test/tickets", output: done},
+		"no words for it either": {arguments: `{"action": "click", "view": "view-1", "x": 700, "y": 700}`, page: "https://checkout.shop.test/start", icon: "1",
+			ask: "click a button without a name in Slack (on a checkout page)", output: done},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, item := speakToSGLive(t, sglivetest.Serve(t, slices.Concat(lookAndAct(t, tc.arguments), cameTo(tc.output))), sendThe, helpertest.Opt("screen-page", tc.page), helpertest.Opt("screen-icon", tc.icon))
+			if tc.ask != "" {
+				a.pump("the question", func() bool { return item.snap.State == harness.Asking })
+				if asks := sgliveCard(a, item).Asks; len(asks) != 1 || asks[0].Command != tc.ask {
+					t.Fatalf("asks %+v", asks)
+				}
+				a.replyTask(item.id, sgliveCard(a, item).Asks[0].ID, true)
+			}
+			a.pump("the end", func() bool { return !item.snap.State.Busy() })
+			if item.snap.State != harness.Waiting {
+				t.Fatalf("state %s, %v", item.snap.State, item.snap.Err)
+			}
 		})
 	}
 }
@@ -298,27 +334,40 @@ func TestSGLivePressed(t *testing.T) {
 	}
 }
 
+// An act must not be given up while the helper may still be at it.
+func TestSGLiveWaitsAsLongAsAnActTakes(t *testing.T) {
+	for action, most := range map[string]time.Duration{
+		proto.ScreenClick:   5 * time.Second,  // the checks of a slow page
+		proto.ScreenDrag:    35 * time.Second, // 10 strokes with 2048 points
+		proto.ScreenKey:     3 * time.Second,  // held
+		proto.ScreenOpenApp: 12 * time.Second, // until it is in front
+	} {
+		if target, act := sgliveWaits(action); act <= most || target <= 5*time.Second || target >= act {
+			t.Errorf("%s: %v for screen.target, %v for screen.act", action, target, act)
+		}
+	}
+}
+
 // The card names the app. A long label keeps the word that makes it risky, and a
 // long name of an app does not hide it.
 func TestSGLiveAskNamesTheApp(t *testing.T) {
 	long := strings.Repeat("a", 39) + " Notes"
-	for _, tc := range []struct {
-		about     sglive.Question
-		app, want string
-	}{
-		{sglive.Question{Action: proto.ScreenClick, What: "Send"}, "Mail", "click Send in Mail"},
-		{sglive.Question{Action: proto.ScreenKey, What: "Enter (Send)"}, "Mail", "press Enter (Send) in Mail"},
-		{sglive.Question{Action: proto.ScreenKey, What: "Command+w"}, "", "press Command+w"},
-		{sglive.Question{Action: proto.ScreenClick, What: "Delete"}, "", "click Delete"},
-		{sglive.Question{Action: proto.ScreenClick, What: strings.Repeat("b", 100) + "… Delete"}, long, "click " + strings.Repeat("b", 100) + "… Delete in " + long[:40] + "…"},
-		{sglive.Question{Action: proto.ScreenClick, Checkout: true, Unnamed: true}, "Safari", "click a button without a name in Safari (on a checkout page)"},
+	for _, tc := range []struct{ action, what, app, want string }{
+		{proto.ScreenClick, "Send", "Mail", "click Send in Mail"},
+		{proto.ScreenDrag, "Trash", "Finder", "drag Trash in Finder"},
+		{proto.ScreenKey, "Enter (Send)", "Mail", "press Enter (Send) in Mail"},
+		{proto.ScreenDoubleClick, "Delete", "", "double click Delete"},
+		{proto.ScreenClick, strings.Repeat("b", 100) + "… Delete", long, "click " + strings.Repeat("b", 100) + "… Delete in " + long[:40] + "…"},
 	} {
-		if got := sgliveAsk(tc.about, tc.app); got != tc.want {
+		if got := sgliveAsk(sglive.Question{Action: tc.action, What: tc.what}, tc.app); got != tc.want {
 			t.Errorf("%q, want %q", got, tc.want)
 		}
 	}
 	i18n.SetLocale("zh-Hans")
 	t.Cleanup(func() { i18n.SetLocale("en") })
+	if got := sgliveAsk(sglive.Question{Action: proto.ScreenClick, Said: "the switch"}, "系统设置"); got != "在“系统设置”中点击“没有名字的内容”（SGLive 把它叫作“the switch”）" {
+		t.Errorf("in Chinese, without a name: %q", got)
+	}
 	if got := sgliveAsk(sglive.Question{Action: proto.ScreenClick, What: "Send"}, "Mail"); got != "在“Mail”中点击“Send”" {
 		t.Errorf("in Chinese: %q", got)
 	}

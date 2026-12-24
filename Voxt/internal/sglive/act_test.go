@@ -161,8 +161,11 @@ func TestHandRepeatsNoUnsureKey(t *testing.T) {
 // All kinds of acts share one memory: what one of them may have pressed, no
 // other one presses again, by any of its risky names.
 func TestHandRepeatsNoUnsureActOfAnotherKind(t *testing.T) {
+	x, y := 1.0, 1.0
 	click := clicking("v1", "")
-	enter := click
+	place, double, enter, drag := click, click, click, click
+	place.Arguments = Act{Action: proto.ScreenClick, View: "v1", X: &x, Y: &y}
+	double.Arguments.Action, drag.Arguments.Action = proto.ScreenDoubleClick, proto.ScreenDrag
 	enter.Arguments = Act{Action: proto.ScreenKey, View: "v1", Key: "Enter"}
 	ok := []string{"OK", "Delete 3 files?"}
 	for name, tc := range map[string]struct {
@@ -170,10 +173,17 @@ func TestHandRepeatsNoUnsureActOfAnotherKind(t *testing.T) {
 		labels        []string // of the second
 		want          string
 	}{
-		"Return after a click":     {click, enter, append([]string{"Note"}, ok...), Refused},
-		"a click after Return":     {enter, click, ok[1:], Refused},
-		"Cancel in that dialog":    {click, click, []string{"Cancel", "Delete 3 files?"}, Unsure},
-		"Return on something else": {click, enter, []string{"Note", "Send"}, Unsure},
+		"a position after a control":    {click, place, ok, Refused},
+		"a control after a position":    {place, click, ok[:1], Refused},
+		"a double click after a click":  {click, double, ok, Refused},
+		"Return after a click":          {click, enter, append([]string{"Note"}, ok...), Refused},
+		"a click after Return":          {enter, click, ok[1:], Refused},
+		"a drag after a click":          {click, drag, ok, Unsure},
+		"a click after a drag":          {drag, click, ok, Unsure},
+		"Return on something else":      {click, enter, []string{"Note", "Send"}, Unsure},
+		"a position on something else":  {click, place, []string{"Delete"}, Unsure},
+		"the same drag after one there": {drag, drag, ok, Refused},
+		"Cancel in that dialog":         {click, click, []string{"Cancel", "Delete 3 files?"}, Unsure},
 	} {
 		var h Hand
 		screen := &clickScreen{labels: ok, press: Result{Result: Unsure}}

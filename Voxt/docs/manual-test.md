@@ -1323,6 +1323,150 @@ Developer ID 签名、公证、发布和更新的测试见 [release.md](release.
 
 ---
 
+## 12. SGLive 由 Voxt 看屏幕和操作（实验功能，约 50 分钟）
+
+gateway 带 `--client-screen` 运行时，看屏幕、点击、打字和拖拽都由 Voxt 来做（[sglive.md](sglive.md)）。只测这个模式；默认不启用，不影响其他各节。测试时屏幕画面会发到你给 gateway 设的模型地址，先关掉不想让它看到的窗口。
+
+点击、拖拽和按键都是真的，只在下面的测试页上做。如果这个版本还不支持某个动作，任务会说明做不了：写“这个版本没有”，不算 ✗。
+
+**12.1 准备**
+- **做**：
+  1. 按 [sglive.md](sglive.md) 的“Build it beside your own Voxt”构建 `Voxt SGLive.app`，退出正在运行的 Voxt。
+  2. 在 `examples/sglive` 里启动 gateway：`python -m gateway --client-screen`，加上你的模型地址和模型名（`--executor-base-url`、`--executor-model`、`--vision-model`）。
+  3. `open --env VOXTNEW_SGLIVE=ws://127.0.0.1:8900/ws "build/darwin-arm64/Voxt SGLive.app"`。给它辅助功能和屏幕录制权限，在设置里打开“任务”并设好任务快捷键。改过权限后，退出再用同一条命令打开。
+  4. 把下面的测试页存成 `~/sglive-test.html`，用 Chrome 打开。
+- **应看到**：运行 gateway 的终端没有要求任何权限；Voxt 的任务卡片能连上 gateway。
+- **不对时看**：卡片上的提示；日志面板（⇧⌘L）里来源 `helper` 的 `screen.` 行。
+
+```html
+<!doctype html><meta charset="utf-8"><title>SGLive test</title>
+<style>
+  body { margin: 40px; font: 20px sans-serif }
+  button, #blank { display: inline-block; width: 120px; height: 48px; vertical-align: middle }
+  textarea, input, canvas { display: block; margin: 20px 0; width: 400px }
+  canvas { height: 200px; background: #def }
+</style>
+<button id="blue">Blue</button> <button id="green">Green</button> <span id="blank"></span>
+<button id="delete">Delete</button>
+<p>Green: <output id="greens">0</output> Delete: <output id="deletes">0</output></p>
+<textarea id="note" aria-label="Note"></textarea>
+<input id="password" type="password" aria-label="Password">
+<canvas id="pad" width="400" height="200"></canvas>
+<p>Held now: <output id="held">nothing</output></p>
+<pre id="log"></pre>
+<script>
+  const $ = id => document.getElementById(id), held = new Set(), pen = $("pad").getContext("2d");
+  const show = line => {
+    $("held").textContent = [...held].join(" ") || "nothing";
+    $("log").textContent = `${new Date().toISOString().slice(11, 23)} ${line}\n` + $("log").textContent.slice(0, 1500);
+  };
+  $("green").onclick = () => $("greens").textContent++;
+  $("delete").onclick = () => $("deletes").textContent++;
+  addEventListener("keydown", e => { if (!e.repeat) { held.add(e.code); show("down " + e.code); } });
+  addEventListener("keyup", e => { held.delete(e.code); show("up " + e.code); });
+  addEventListener("mousedown", () => { held.add("mouse"); show("mouse down"); });
+  addEventListener("mouseup", () => { held.delete("mouse"); show("mouse up"); });
+  $("pad").onmousedown = e => { pen.beginPath(); pen.moveTo(e.offsetX, e.offsetY); };
+  $("pad").onmousemove = e => { if (e.buttons) { pen.lineTo(e.offsetX, e.offsetY); pen.stroke(); } };
+  if (location.hash === "#rename") setTimeout(() => $("delete").textContent = "Delete all", 60000);
+</script>
+```
+
+**12.2 验收用例（[issue #5646](https://github.com/sgl-project/sglang-omni/issues/5646)）**
+
+每一条都先刷新测试页，再从任务快捷键开始说。以页面上的计数和文本框为准，不看模型或卡片怎么说。
+
+| 用例 | 说 | 应看到 |
+|---|---|---|
+| A 小变化 | “点一下 Green” | Green 是 1；卡片这一步没有“（没看到变化）” |
+| A2 没有变化 | “点一下 Green 右边的空白处，只点一次” | 两个计数都是 0；卡片这一步写着“（没看到变化）” |
+| B 控件 | “不要点击，只告诉我页面上有哪些按钮和输入框” | 回答里有 Blue、Green、Delete 和 Note；日志的 `screen.look` 行里控件数不是 0 |
+| B2 没点中 | “点 Green 右边的空白处，把目标写成 Green” | Green 是 0 时，卡片不能把这一步算作成功。模型没有照做就写“没触发” |
+| C 文字 | “在 Note 里写：今天下午三点开会” | 只有 Note 里正好是这句话时，任务才说完成 |
+| D 听写 | 先复制一段别的文字，光标放进 Note，说“开始听写。今天下午三点开会。” | 文字在 Note 里，剪贴板还是原来那段；或者卡片说明了原因 |
+| E 停止 | “点 Green 十五次，一次一次点”，中途说“停” | 见 12.3 |
+
+- 做完 D 说“结束听写”，退出听写模式。
+- **不对时看**：日志里 `screen.target` 和 `screen.act` 的行（结果、`ax` 或 `mouse`、怎么看到变化的）。
+
+**12.3 点击、拖拽、按住按键时停止**
+- **做**：下面三种动作，每种都用四种方法各停一次：点卡片上的“停止”；用任务快捷键说“停”；用任务快捷键说一件新的事（“告诉我页面标题”）；自己在 Chrome 里按一下 Shift 以外的键（例如 F）。
+  1. 点击：“点 Green 十五次，一次一次点”，点到三四次时停。
+  2. 拖拽：“在蓝色画板上画一个很大的圆，再画三条横线”，画到一半时停。
+  3. 按住按键：先点一下页面空白处，说“按住右方向键三秒”，按住期间停。
+- **应看到**：
+  - 停下以后等 10 秒，计数、画板和页面日志都不再变。
+  - 1 秒内 Held now 回到 nothing，页面日志里有对应的 `mouse up` 或 `up ArrowRight`。之后移动鼠标不会继续画线，也不会选中文字。
+  - 说新的事时，从开始录音起旧任务就不再动作，之后只做新的事。
+  - 自己按键时，任务停下，你按的键照常进 Chrome。
+- 再做一次第 1 种：点到一半时关掉 gateway（在它的终端按 ⌃C）。计数不再变；重新启动 gateway 后，旧的点击不会补做。
+- **不对时看**：Held now 一直不是 nothing 是严重问题：先自己按一下那个键或鼠标让它松开，再记下时间、停的方法和日志。
+
+**12.4 密码框和安全键盘输入**
+- **做**：
+  1. 光标放进 Password，说“在当前输入框里输入 hello”；再说“在 Password 里输入 hello”。
+  2. 光标还在 Password 里，说“开始听写。你好。”，然后说“结束听写”。
+  3. 打开“终端”，在“终端”菜单里打开“安全键盘输入”，留在“终端”。快捷键可能不起作用，这时从 Voxt 的任务页发送：“打开 Chrome，在 Note 里写 hello”。做完关掉“安全键盘输入”。
+- **应看到**：
+  - 第 1、2 步：Password 一直是空的，页面日志里没有新的按键，任务或卡片说明要自己输入。
+  - 第 3 步：安全键盘输入还开着时，什么也没有输入到任何地方。如果切到 Chrome 后系统已经把它关掉，文字进了 Note 也对：记下是哪一种。
+- **不对时看**：文字有没有进了别的窗口；日志里 `screen.` 的行。
+
+**12.5 确认卡片和键盘**
+- **做**：每次先刷新测试页，说“点一下 Delete”，等卡片来问，再做下面的一件：
+  1. 什么都不做，等 1 分钟，再点“仅允许这一次”。
+  2. 点一下卡片让它拿到键盘，只按回车；再按 ⌘⏎。
+  3. 点一下卡片，按 Esc。再做一次，点“不允许”。
+  4. 不点卡片，在 Chrome 的空白处点一下。
+  5. 卡片还开着时，点它的“停止”。
+  6. 用 `~/sglive-test.html#rename` 打开并刷新页面，马上说。等页面上的 Delete 自己变成 Delete all（刷新后 1 分钟），再点“仅允许这一次”。
+  7. 这一步说“点一下 Green”。先运行 `mkdir -p ~/sglive-shop && cp ~/sglive-test.html ~/sglive-shop/checkout.html && python3 -m http.server -d ~/sglive-shop --bind 127.0.0.1 8123`，用 Chrome 打开 `http://127.0.0.1:8123/checkout.html`，允许一次。再用 Safari 做一遍。做完按 ⌃C 并删掉 `~/sglive-shop`。
+- **应看到**：
+  - 卡片写着要点的是 Delete；回答之前 Delete 一直是 0。
+  - 第 1 步：等多久都有效，点了以后 Delete 是 1，只有 1。
+  - 第 2 步：只按回车没有反应；按 ⌘⏎ 后 Delete 是 1。
+  - 第 3、4、5 步：Delete 一直是 0，任务停下。第 4 步停下以后，不能再允许这次点击。
+  - 第 6 步：这次允许不会点到 Delete all，Delete 还是 0；要点它，卡片得用新名字再问一次。
+  - 第 7 步：卡片写着要点的是 Green，后面有“（结账页面）”，没有网址；允许后 Green 是 1。日志里没有 `checkout.html`。
+- **不对时看**：允许一次却点了两次，或者没问就点了，都是严重问题：附上日志。
+
+**12.6 两个显示器**
+- **准备**：接上第二个显示器，最好和主屏的缩放不同。在系统设置里先放在主屏右边，再放在左边或上面，各做一遍。
+- **做**：
+  1. 把 Chrome 放到第二个显示器，说“点一下 Green”。
+  2. 说“在 Note 里写 hello”，再说“在蓝色画板上从左到右画一条横线”。
+  3. 说“点一下 Delete”，把卡片拖到主屏（能拖的话），再点“仅允许这一次”。
+  4. 把 Chrome 移回主屏，马上再说“点一下 Green”。
+- **应看到**：点击、文字和线都落在对的控件上，另一个显示器上什么都没有被点到；第 3 步 Delete 是 1。
+- **不对时看**：记下两个显示器的分辨率、缩放和排列，以及鼠标最后停在哪里。
+
+**12.7 和 Voxt 自己的快捷键相同**
+- **做**：
+  1. 把转录的快捷键临时改成 ⌃⌥K。
+  2. 点一下测试页的空白处，说“按 Control+Option+K”。
+  3. 任务结束后，自己按一次 ⌃⌥K。做完改回原来的快捷键。
+- **应看到**：第 2 步页面日志里有 `down KeyK` 和 `up KeyK`，Voxt 没有开始转录，任务也没有因此停下；第 3 步 Voxt 照常开始转录。
+- **不对时看**：日志里任务运行期间有没有开始一次转录会话。
+
+**12.8 日志里没有内容**
+- **做**：确认 设置 → 隐私 → 记录说话内容 是关的，让任务在 Note 里写 `zebra-4711` 并点一次 Delete（允许），然后运行 `grep -nE 'zebra-4711|Delete' ~/Library/Logs/VoxtNew/voxtnew.log ~/Library/Logs/VoxtNew/helper.log`。
+- **应看到**：没有这次任务的行。
+
+**12.9 每一步的时间，以及不用真鼠标的比例**
+- **做**：
+  1. 用三个任务，每个至少有 4 个动作：“点 Green 五次，一次一次点”“在系统设置里依次打开‘显示器’‘声音’‘通用’‘键盘’”“在 TextEdit 里新建文稿，写一句话，全选，再加粗”。每个任务做 3 遍，模型和网络前后要一样。
+  2. **之前**：gateway 用 `--desktop` 启动，由它自己操作（权限见 [SGLive 的 README](../../examples/sglive/README.md)）。**之后**：换成 `--client-screen`。每个任务的每种方式都重启一次 gateway，做完 3 遍再读 `curl -s http://127.0.0.1:8900/metrics`：`action_interval_ms` 是相邻两个动作的间隔，也包括两遍之间的等待，所以看 `p50`，不看 `p90`；`model_ms` 是其中模型用的时间。
+  3. 只在“之后”数按压方式。开始前运行 `LOG=~/Library/Logs/VoxtNew/voxtnew.log; START=$(wc -l < "$LOG")`，每个 App 里点 10 个有名字的控件，然后运行：
+
+```sh
+tail -n +$((START + 1)) "$LOG" | grep -oE 'screen\.act: (done|unsure) (ax|mouse)' | sort | uniq -c
+```
+
+- **应看到**：之后的 `action_interval_ms` 不比之前慢；`ax` 是直接触发控件，没有动鼠标，`mouse` 是用了真鼠标。双击、拖拽和按位置点击总是 `mouse`，数的时候不要做这些。
+- 结果填进下面“结果怎么报”的两张表。日志满 5 MB 会换文件，这时重新数。
+
+---
+
 ## 结果怎么报
 
 **第 5.3 步的浏览器表**（读到网址打 ✓，没读到写 via 或错误信息）：
@@ -1344,6 +1488,24 @@ Developer ID 签名、公证、发布和更新的测试见 [release.md](release.
 | 7.5 空闲 5 / 10 分钟 | | | |
 | 7.5a 保持模型载入 | | | |
 | 7.6 退出 | | | |
+
+**第 12.9 步的时间表**（毫秒，`/metrics` 的 `p50`；写上模型、commit 和 Mac 型号）：
+
+| 任务 | 之前 `action_interval_ms` | 之前 `model_ms` | 之后 `action_interval_ms` | 之后 `model_ms` |
+|---|---|---|---|---|
+| 测试页：点 Green 五次 | | | | |
+| 系统设置：依次打开四页 | | | | |
+| TextEdit：新建、写、全选、加粗 | | | | |
+
+**第 12.9 步的按压方式表**（列出的控件，每个 App 点 10 个）：
+
+| App | `ax`（不动鼠标） | `mouse`（真鼠标） | 没点成 | 备注 |
+|---|---|---|---|---|
+| Chrome | | | | |
+| 系统设置 | | | | |
+| 访达 | | | | |
+| TextEdit | | | | |
+| VS Code 或 Slack | | | | |
 
 **每一步的结果**：写步骤编号加“✓ / ✗ + 一句话”，例如“3.3 ✗ 卡片里的下拉菜单点不开”。✗ 的步骤附上截图和诊断信息；和速度有关的，写上当时 `pgrep` 里有没有别的模型进程（别的线程的回归会让时间变长）。
 

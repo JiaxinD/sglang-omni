@@ -30,9 +30,9 @@ enum ScreenWindow {
         return ScreenWindowResult(jpeg: jpeg(image))
     }
 
-    /// screen.look: a JPEG of the whole display that target is on (a menu
-    /// is a window of its own), without the windows of the process hidden.
-    static func display(_ target: ScreenTarget, hiding hidden: pid_t) async throws -> Data {
+    /// screen.look: the whole display that target is on (a menu is a window
+    /// of its own), without the windows of the process hidden.
+    static func display(_ target: ScreenTarget, hiding hidden: pid_t) async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == target.displayID }) else {
             throw RPCError(Code.internal, "The display went away during the capture")
@@ -43,21 +43,26 @@ enum ScreenWindow {
         config.width = size.width
         config.height = size.height
         config.showsCursor = false
-        let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: windows),
-                                                               configuration: config)
-        guard let data = jpeg(image) else { throw RPCError(Code.internal, "The picture of the screen could not be encoded") }
-        return data
+        return try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: windows),
+                                                          configuration: config)
     }
+
+    /// The same picture for a thread that may wait; nil when there is none in time.
+    static func displayNow(_ target: ScreenTarget, hiding hidden: pid_t) -> CGImage? {
+        waitFor(pictureMs) { try await display(target, hiding: hidden) }
+    }
+
+    static let pictureMs = 2000.0
 
     /// The window on top of pid's at the normal level, on screen.
     static func frontWindow(pid: pid_t) -> CGWindowID? { windows(pid: pid).first?.id }
 
-    /// pid's windows on screen at the normal level, front to back (as
+    /// pid's windows on screen at the normal level or at any, front to back (as
     /// CGWindowList lists them), with their places in global points.
-    static func windows(pid: pid_t) -> [(id: UInt32, bounds: CGRect)] {
+    static func windows(pid: pid_t, anyLevel: Bool = false) -> [(id: UInt32, bounds: CGRect)] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         var found: [(id: UInt32, bounds: CGRect)] = []
-        for w in list where (w[kCGWindowOwnerPID as String] as? pid_t) == pid && (w[kCGWindowLayer as String] as? Int) == 0 {
+        for w in list where (w[kCGWindowOwnerPID as String] as? pid_t) == pid && (anyLevel || (w[kCGWindowLayer as String] as? Int) == 0) {
             guard let id = w[kCGWindowNumber as String] as? CGWindowID, let place = w[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: place as CFDictionary) else { continue }
             found.append((id: id, bounds: bounds))

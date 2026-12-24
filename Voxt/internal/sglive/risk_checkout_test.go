@@ -53,9 +53,14 @@ func button(name string, pages ...string) proto.ScreenPressed {
 func TestHandAsksOnACheckoutPage(t *testing.T) {
 	const shop, tickets = "https://checkout.shop.test/start", "https://www.shop.test/tickets"
 	email := proto.ScreenPressed{Control: proto.ScreenField, Name: "Email", Pages: []string{shop}}
-	click := Act{Action: proto.ScreenClick, View: "v1", Control: 3, Element: "the arrow"}
-	enter := Act{Action: proto.ScreenKey, View: "v1", Key: "Enter"}
-	space := Act{Action: proto.ScreenKey, Key: "Space"}
+	x, y := 1.0, 1.0
+	click := Act{Action: proto.ScreenClick, View: "v1", Control: 3}
+	double, point, drag, enter, space := click, click, click, click, click
+	double.Action = proto.ScreenDoubleClick
+	point = Act{Action: proto.ScreenClick, View: "v1", X: &x, Y: &y, Element: "the arrow"}
+	drag = Act{Action: proto.ScreenDrag, View: "v1", Strokes: [][][2]float64{{{1, 2}, {3, 4}}}}
+	enter = Act{Action: proto.ScreenKey, View: "v1", Key: "Enter"}
+	space = Act{Action: proto.ScreenKey, Key: "Space"}
 	for name, tc := range map[string]struct {
 		act     Act
 		labels  []string
@@ -63,9 +68,11 @@ func TestHandAsksOnACheckoutPage(t *testing.T) {
 		ask     string // empty: it does not ask
 	}{
 		"a button":                    {click, []string{"Start"}, []proto.ScreenPressed{button("Start", shop)}, "click Start on a checkout page"},
-		"an icon in a link":           {click, []string{"Order"}, []proto.ScreenPressed{button("", shop)}, "click the arrow without a name on a checkout page"},
-		"an icon beside Back":         {click, []string{"Back"}, []proto.ScreenPressed{button("Back", shop), button("", shop)}, "click the arrow without a name on a checkout page"},
-		"a group around the button":   {click, []string{"Order"}, []proto.ScreenPressed{button("Start", shop)}, "click Start on a checkout page"},
+		"a double click":              {double, []string{"Start"}, []proto.ScreenPressed{button("Start", shop)}, "double_click Start on a checkout page"},
+		"a position":                  {point, []string{"Start"}, []proto.ScreenPressed{button("Start", shop)}, "click Start on a checkout page"},
+		"an icon":                     {point, nil, []proto.ScreenPressed{button("", shop)}, "click the arrow without a name on a checkout page"},
+		"an icon beside Back":         {point, []string{"Back"}, []proto.ScreenPressed{button("Back", shop), button("", shop)}, "click the arrow without a name on a checkout page"},
+		"a group around the button":   {point, []string{"Order"}, []proto.ScreenPressed{button("Start", shop)}, "click Start on a checkout page"},
 		"a frame in a checkout page":  {click, []string{"Start"}, []proto.ScreenPressed{button("Start", tickets, shop)}, "click Start on a checkout page"},
 		"a checkout in a frame":       {click, []string{"Start"}, []proto.ScreenPressed{button("Start", shop, tickets)}, "click Start on a checkout page"},
 		"the second button":           {click, []string{"Back"}, []proto.ScreenPressed{button("Back", shop), button("Start", shop)}, "click Start on a checkout page"},
@@ -73,6 +80,7 @@ func TestHandAsksOnACheckoutPage(t *testing.T) {
 		"Back":                        {click, []string{"Back"}, []proto.ScreenPressed{button("Back", shop)}, ""},
 		"another page":                {click, []string{"Start"}, []proto.ScreenPressed{button("Start", tickets)}, ""},
 		"no page":                     {click, []string{"Start"}, nil, ""},
+		"a drag":                      {drag, []string{"Start"}, []proto.ScreenPressed{button("Start", shop)}, ""},
 		"Return on a button":          {enter, []string{"Start"}, []proto.ScreenPressed{button("Start", shop)}, "key Enter (Start) on a checkout page"},
 		"a spoken Space on a button":  {space, []string{"Start"}, []proto.ScreenPressed{button("Start", shop)}, "key Space (Start) on a checkout page"},
 		"Return on an icon":           {enter, nil, []proto.ScreenPressed{button("", shop)}, "key Enter on a checkout page"},

@@ -68,10 +68,24 @@ final class ServerLineTests: XCTestCase {
         XCTAssertNil(acts.view, "from while the text arrived")
     }
 
+    /// Stop ends the watch while a look still runs. Its picture must not stay in memory.
+    func testALookThatOutlivesTheTaskIsNotKept() throws {
+        let (server, lines) = makeServer()
+        let acts = server.acts, seen = try look(), before = acts.pasted, ended = acts.ended
+        XCTAssertTrue(acts.see(seen, since: before))
+        server.receive(#"{"id":"off","method":"screen.watch","params":{"on":false}}"#)
+        XCTAssertEqual(try next(lines).id, "off")
+        XCTAssertNil(acts.view)
+        XCTAssertFalse(acts.see(seen, since: before))
+        XCTAssertNotEqual(acts.ended, ended, "so the look does not try again")
+    }
+
     private func look() throws -> SeenView {
         let screen = CGRect(x: 0, y: 0, width: 4, height: 4)
         let target = try XCTUnwrap(ScreenTarget(pid: 1, windows: [(id: 2, bounds: screen)], focused: nil, displays: [(id: 3, bounds: screen)]))
-        return SeenView(id: "v1", target: target, hide: 0, listed: [], focus: nil)
+        let context = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        return SeenView(id: "v1", target: target, hide: 0, listed: [], picture: try XCTUnwrap(context?.makeImage()), focus: nil)
     }
 
     /// A job.cancel on the line after screen.act finds the job, because the
