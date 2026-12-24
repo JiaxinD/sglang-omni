@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mail</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1d2430; }
+  header { display: flex; justify-content: space-between; padding: 16px 28px; border-bottom: 1px solid #dfe3ea; }
+  main { max-width: 980px; padding: 20px 28px; }
+  .row { display: flex; gap: 24px; width: 100%; padding: 14px; border: 0; border-bottom: 1px solid #dfe3ea; background: none; font: inherit; text-align: left; cursor: pointer; }
+  .row b { width: 220px; }
+  .bar { display: flex; gap: 10px; margin: 4px 0 20px; }
+  .bar button, #compose button { min-width: 44px; padding: 9px 16px; border: 1px solid #c9ced8; border-radius: 8px; background: #fff; font: inherit; cursor: pointer; }
+  .bar svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentcolor; stroke-width: 2; }
+  .muted { color: #667085; }
+  #compose { display: flex; gap: 10px; align-items: center; margin-top: 28px; padding: 18px; border: 1px solid #c9ced8; border-radius: 10px; }
+  #compose input { width: 420px; padding: 9px; font: inherit; }
+</style>
+</head>
+<body>
+<header><b id="brand"></b><span class="muted" id="me"></span></header>
+<main id="view"></main>
+<script src="mail_data.js"></script>
+<script src="mail.js"></script>
+</body>
+</html>

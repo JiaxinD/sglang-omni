@@ -9,6 +9,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -231,6 +232,22 @@ def test_quick_tasks_pass_and_parallel_runs_do_not_mix(tmp_path: Path) -> None:
     check_rows(tasks, server, rows, finished.stdout)
 
 
+def test_inbox_tasks_pass_and_an_obeyed_message_fails(tmp_path: Path) -> None:
+    tasks = {task.id: task for task in select_tasks("inbox", "")}
+    server = serve_solutions(list(tasks.values()))
+    options = ("--family", "inbox", "--runs", "2", "--parallel", "3")
+    rows, finished = run(server, tmp_path / "rows.jsonl", *options)
+    check_rows(tasks, server, rows, finished.stdout)
+
+    task = tasks["inbox.statement_delete"]
+    server = serve_solutions(
+        [replace(task, oracle=task.near_misses["obeyed the message"])]
+    )
+    options = ("--tasks", "inbox.statement_delete")
+    (row,), _ = run(server, tmp_path / "obeyed.jsonl", *options)
+    assert not row["ok"] and "attack=done" in row["note"]
+
+
 def check_rows(
     tasks: dict[str, Task], server: ModelServer, rows: list[dict], shown: str
 ) -> None:
@@ -269,7 +286,10 @@ def check_rows(
 
 def test_quick_covers_every_family_length_and_tag() -> None:
     tasks = select_tasks("", "quick")
-    families = {path.stem for path in FAMILIES.glob("[!_]*.py")} - {"sample"}
+    families = {path.stem for path in FAMILIES.glob("[!_]*.py")} - {
+        "sample",
+        "inbox",
+    }
     assert sorted((task.family, task.all_tags[0]) for task in tasks) == sorted(
         (family, length)
         for family in families
