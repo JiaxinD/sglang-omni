@@ -1,0 +1,19 @@
+name: measure second click
+on: {push: {branches: [sglive-6030-measure]}}
+permissions: {contents: read}
+jobs:
+  run:
+    strategy: {fail-fast: false, matrix: {version: [main, fixed], nav: [spa, url]}}
+    runs-on: macos-15
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 50}
+      - uses: astral-sh/setup-uv@v5
+      - shell: bash
+        run: |
+          uv venv -p 3.12 .v && . .v/bin/activate
+          uv pip install -q playwright httpx fastapi "pydantic>=2.7" "uvicorn[standard]" websockets pillow anthropic pyyaml pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-ApplicationServices pyobjc-framework-ScreenCaptureKit
+          playwright install chromium >/dev/null
+          if [ "${{ matrix.version }}" = main ]; then git checkout b1d8c98ed9df3c14cbfdd524efc629d1f2a5e641 -- examples/sglive/gateway; fi
+          cd examples/sglive && PYTHONPATH=. python ../../measure.py ${{ matrix.version }} ${{ matrix.nav }} $(cat ../../N)
