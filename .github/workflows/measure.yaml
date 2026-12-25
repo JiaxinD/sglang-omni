@@ -1,5 +1,7 @@
 name: measure second click
-on: {push: {branches: [sglive-6030-measure]}}
+on:
+  push:
+    branches: ['citest/**']
 permissions: {contents: read}
 jobs:
   run:
