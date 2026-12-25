@@ -381,6 +381,7 @@ func TestSGLiveChanges(t *testing.T) {
 	b := newBarApp(t, "")
 	open := func() {
 		t.Helper()
+		b.drain(50 * time.Millisecond) // the saved settings of the last round
 		b.openSGLive(false)
 		b.phase(sgliveOpen)
 	}
