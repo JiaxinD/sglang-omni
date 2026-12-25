@@ -19,6 +19,7 @@ const (
 	ModeExits  = "exits"  // it fails before it is ready, and writes its input on stderr
 	ModeSilent = "silent" // it is never ready
 	ModeStuck  = "stuck"  // only SIGKILL ends it
+	ModeDeaf   = "deaf"   // its microphone does not open
 )
 
 const gatewayEnv = "SGLIVE_FAKE_GATEWAY"
@@ -205,10 +206,8 @@ func gateway(dir string) int {
 	}
 	mic, held := false, false
 	set := func(on bool) {
-		if on != mic {
-			mic = on
-			fmt.Printf("{\"event\": \"mic\", \"active\": %t}\n", mic)
-		}
+		mic = on && mode != ModeDeaf && (mic || !held)
+		fmt.Printf("{\"event\": \"mic\", \"active\": %t}\n", mic)
 	}
 	for {
 		select {
@@ -216,7 +215,7 @@ func gateway(dir string) int {
 			if click == syscall.SIGHUP {
 				return 0
 			}
-			set(!mic && !held)
+			set(!mic)
 		case line, open := <-lines:
 			if !open && mode == ModeStuck {
 				select {}
@@ -224,13 +223,13 @@ func gateway(dir string) int {
 				return 0
 			}
 			note("said", line)
-			var command struct{ Mic, Hold *bool }
+			var command struct{ Mic, Hold, Stop *bool }
 			if err := json.Unmarshal([]byte(line), &command); err != nil {
 				panic(err)
 			}
 			if command.Mic != nil {
 				set(*command.Mic)
-			} else {
+			} else if command.Hold != nil {
 				held = *command.Hold
 			}
 		}

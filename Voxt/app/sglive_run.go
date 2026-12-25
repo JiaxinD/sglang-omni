@@ -5,11 +5,13 @@ package main
 // microphone hears in sglive_run_speech.go.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
 
 	"github.com/sgl-project/sglang-omni/Voxt/internal/core"
+	"github.com/sgl-project/sglang-omni/Voxt/internal/hotkey"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/local"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/providers"
@@ -32,6 +34,8 @@ type sgliveBar struct {
 		wantMic bool
 		stop    context.CancelFunc // ends the start or the process
 		gone    chan struct{}      // closed when nothing of the last start is left
+		// needsSpeech: the problem in view is that no speech model is ready.
+		needsSpeech bool
 	}
 	sgliveHolds  sgliveHolds
 	sgliveFollow sgliveFollow
@@ -47,6 +51,8 @@ type sgliveSetup struct {
 // sgliveTrouble is why the bar is not there.
 type sgliveTrouble struct {
 	text, action string // for the user, and the notice's button
+	short        string // for the notice, which has one line; "": text
+	missing      string // the permission
 	failed       bool   // it was starting or open, and can simply start again
 }
 
@@ -56,15 +62,15 @@ func (a *app) sgliveNow() sgliveView { return a.bar.view }
 func (a *app) sgliveSetupNow() (sgliveSetup, *sgliveTrouble) {
 	s := a.prefs.Features.SGLive
 	id, _, cloud, ready := a.sgliveRecognizer()
-	screen, hearing := a.sgliveConsent()
+	screen, hearing := a.sgliveAgreed()
 	setup := sgliveSetup{model: s.Model, key: a.keyMasks[providers.Account(local.LLM, s.Model.Provider)]}
 	if cloud {
-		setup.cloud = id + " " + a.sgliveHearsAt(id)
+		setup.cloud = id + " " + a.cloudRecognizerAddress(id)
 	}
 	switch {
 	case s.Model.Provider == "":
 		return setup, &sgliveTrouble{text: i18n.T("Choose a model for SGLive in its settings."), action: actionSGLive}
-	case !a.sgliveModelStands(s.Model):
+	case !a.pictureModelStands(s.Model):
 		return setup, &sgliveTrouble{text: i18n.T("The service of SGLive's model changed. Choose a model again in the settings of SGLive."), action: actionSGLive}
 	case !ready:
 		return setup, &sgliveTrouble{text: i18n.T("SGLive needs a speech model to hear you. Download one, or set up an online service, in Settings → Speech models."), action: actionModels}
@@ -72,15 +78,6 @@ func (a *app) sgliveSetupNow() (sgliveSetup, *sgliveTrouble) {
 		return setup, &sgliveTrouble{text: i18n.T("Before SGLive opens, read and allow what it sends in its settings."), action: actionSGLive}
 	}
 	return setup, nil
-}
-
-// sgliveModelStands reports whether the service of m is still saved with the same
-// address, so that its key may go there. SGLive can use any model of a service.
-func (a *app) sgliveModelStands(m settings.TaskModel) bool {
-	p, exists := providers.Setup(a.prefs, m.Provider)
-	p.Model = m.Model
-	now, ok := taskModelOf(p)
-	return exists && ok && now == m && a.setupMissing(local.LLM, p) == ""
 }
 
 // openSGLive opens the bar, or tells what is missing.
@@ -92,6 +89,9 @@ func (a *app) openSGLive(mic bool) {
 	switch b.view.Phase {
 	case sgliveStarting:
 		b.wantMic = b.wantMic || mic
+		if b.view.Missing != "" {
+			a.showNotice(sgliveWaits(b.view.Missing).notice()) // it waits for the user
+		}
 		return
 	case sgliveOpen:
 		if mic {
@@ -177,6 +177,17 @@ func (a *app) sgliveKeyPressed() {
 	}
 }
 
+// stopSGLiveTask passes on an Esc that Voxt swallows as its cancel shortcut: the
+// gateway does not see it, and Esc stops what SGLive does.
+func (a *app) stopSGLiveTask() {
+	if a.bar.process == nil {
+		return
+	}
+	if chord, err := hotkey.Parse(a.prefs.Features.Cancel.Keys); err == nil && chord.Key == "Escape" {
+		a.bar.process.StopTask()
+	}
+}
+
 // closeSGLive closes the bar at once; its process ends in the background.
 func (a *app) closeSGLive() {
 	b := &a.bar
@@ -209,18 +220,32 @@ func (a *app) sgliveChanged() {
 	a.closeSGLive() // also the word of a problem that may be solved now
 }
 
+// speechMayBeReady takes back the word of a missing speech model once there is one.
+func (a *app) speechMayBeReady() {
+	if b := &a.bar; b.needsSpeech && b.view.Phase == sgliveClosed {
+		if _, trouble := a.sgliveSetupNow(); trouble == nil || trouble.action != actionModels {
+			a.closeSGLive()
+		}
+	}
+}
+
 // sgliveStopped shows why the bar is not there; nil: the user closed it.
 func (a *app) sgliveStopped(trouble *sgliveTrouble) {
+	a.bar.needsSpeech = trouble != nil && trouble.action == actionModels
 	if trouble == nil {
 		a.showSGLive(sgliveView{})
 		return
 	}
-	view := sgliveView{Problem: trouble.text}
+	view := sgliveView{Problem: trouble.text, Missing: trouble.missing}
 	if trouble.failed {
 		view.Phase = sgliveFailed
 	}
 	a.showSGLive(view)
-	a.showNotice(sessionNotice{text: trouble.text, action: trouble.action, hold: 2 * noticeTime})
+	a.showNotice(trouble.notice())
+}
+
+func (t *sgliveTrouble) notice() sessionNotice {
+	return sessionNotice{text: cmp.Or(t.short, t.text), action: t.action, hold: 2 * noticeTime}
 }
 
 func (a *app) showSGLive(view sgliveView) {
@@ -241,7 +266,7 @@ func sgliveTroubleOf(err error) *sgliveTrouble {
 	case err == nil, errors.Is(err, sglive.ErrClosed):
 		return nil
 	case errors.As(err, &missing):
-		return &sgliveTrouble{text: missing.text(), action: actionSGLive}
+		return missing.trouble()
 	case errors.Is(err, errSGLiveUpdated):
 		return &sgliveTrouble{text: i18n.T("Voxt was updated. Quit and reopen Voxt, then open SGLive.")}
 	case errors.Is(err, errSGLiveUnread):

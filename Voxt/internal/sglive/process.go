@@ -108,6 +108,9 @@ func (r *Run) SetMic(on bool) { r.send(map[string]bool{"mic": on}) }
 // SetHold keeps all sound from SGLive while Voxt records for itself.
 func (r *Run) SetHold(on bool) { r.send(map[string]bool{"hold": on}) }
 
+// StopTask stops what SGLive does, as Esc does.
+func (r *Run) StopTask() { r.send(map[string]bool{"stop": true}) }
+
 // said takes a line of the gateway's output.
 func (r *Run) said(line []byte, mic func(bool)) {
 	var event struct {

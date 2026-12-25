@@ -29,39 +29,13 @@ func (a *app) sgliveRecognizer() (id, name string, cloud, ok bool) {
 	}
 	if _, remote := providers.LookupSpeech(id); remote {
 		p, _ := a.setupOf(local.ASR, id)
-		u, err := url.Parse(a.sgliveHearsAt(id))
+		u, err := url.Parse(a.cloudRecognizerAddress(id))
 		return id, setupName(local.ASR, p), err != nil || !core.IsLoopback(u.Hostname()), ok
 	}
 	if known, _ := models.Lookup(id); known.Runtime == models.Omni && a.runtimeKnown && !a.runtimeOK {
 		ok = false
 	}
 	return id, uitext.ModelName(id), false, ok
-}
-
-// sgliveHearsAt is the address of an online speech service, without what a typed
-// one may hide in it.
-func (a *app) sgliveHearsAt(id string) string {
-	p, _ := a.setupOf(local.ASR, id)
-	address := strings.TrimSpace(p.Endpoint)
-	if address == "" {
-		speech, _ := providers.LookupSpeech(id)
-		address = speech.EndpointOf(setupModel(local.ASR, p))
-	}
-	u, err := url.Parse(address)
-	if err != nil {
-		return ""
-	}
-	u.User, u.RawQuery, u.Fragment = nil, "", ""
-	return u.String()
-}
-
-// sgliveConsent is what the user agreed to for what is chosen now: the screen to
-// the model, and all that the microphone hears to an online speech service.
-func (a *app) sgliveConsent() (screen, hearing bool) {
-	s := a.prefs.Features.SGLive
-	id, _, cloud, _ := a.sgliveRecognizer()
-	return s.Model.Provider != "" && s.ToldModel == s.Model,
-		!cloud || s.ToldRecognizer == id && s.ToldRecognizerAddress == a.sgliveHearsAt(id)
 }
 
 // hearForSGLive answers the transcription address. The recognizer is the one of
@@ -80,7 +54,7 @@ func (a *app) hearForSGLive(ctx context.Context, wav []byte, words string) (stri
 	a.post(func() {
 		id, _, _, ready := a.sgliveRecognizer()
 		p := pick{id: id, manager: a.mgr}
-		if _, hearing := a.sgliveConsent(); !ready || a.mgr == nil {
+		if _, hearing := a.sgliveAgreed(); !ready || a.mgr == nil {
 			p.err = errors.New("no speech model is ready")
 		} else if !hearing {
 			p.err = errors.New("the user did not allow this speech service to hear SGLive's microphone")

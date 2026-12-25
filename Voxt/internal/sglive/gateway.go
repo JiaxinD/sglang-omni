@@ -33,7 +33,7 @@ type Gateway struct {
 	LogDir    string        // for SGLive's session logs; "": where it likes
 	ReadyWait time.Duration // 0: gatewayReadyWait
 	// Started and Ended run before the gateway can act and after its process
-	// is gone, Mic when the microphone goes on or off, and Log takes what
+	// is gone, Mic when the microphone goes on or off or did not, and Log takes what
 	// Voxt's log says of it. Each may be nil.
 	Started, Ended func(pid int)
 	Mic            func(active bool)

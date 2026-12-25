@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -35,15 +36,20 @@ var barModel = settings.TaskModel{Provider: "custom", BaseURL: "https://models.e
 type barHelper struct {
 	helper.Supervisor
 	mu      sync.Mutex
+	allow   func(permission string) // the user, when macOS asked; nil: does nothing
 	asked   []string
 	follows []proto.ScreenFollowParams
 }
 
 func (h *barHelper) Call(ctx context.Context, id, method string, params any, notify func(proto.Message)) (json.RawMessage, error) {
 	h.mu.Lock()
+	allow := func(string) {}
 	switch p := params.(type) {
 	case proto.PermissionsRequestParams:
-		h.asked = append(h.asked, p.Permission)
+		if h.asked = append(h.asked, p.Permission); h.allow != nil {
+			allow = h.allow
+		}
+		defer func() { allow(p.Permission) }()
 	case proto.ScreenFollowParams:
 		h.follows = append(h.follows, p)
 	}
@@ -88,6 +94,12 @@ func newBarApp(t *testing.T, mode string, change ...func(*settings.Settings)) *b
 	b.helper = &barHelper{Supervisor: b.host.sup}
 	b.host.sup = b.helper
 	return b
+}
+
+func (h *barHelper) requested() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.asked)
 }
 
 func (b *barApp) phase(want sglivePhase) {
@@ -311,10 +323,20 @@ func TestSGLiveNeeds(t *testing.T) {
 
 func TestSGLiveNeedsARecognizer(t *testing.T) {
 	b := newBarApp(t, "")
+	ready := b.local
 	b.local = local.NotInstalled{}
 	b.press()
 	if view := b.sgliveNow(); !strings.Contains(view.Problem, "needs a speech model") || b.notice.action != actionModels || b.bar.gone != nil {
 		t.Errorf("%+v", view)
+	}
+	b.modelsChanged()
+	if b.sgliveNow().Problem == "" {
+		t.Error("the problem is gone without a speech model")
+	}
+	b.local = ready
+	b.modelsChanged()
+	if b.sgliveNow() != (sgliveView{}) {
+		t.Errorf("with a speech model: %+v", b.sgliveNow())
 	}
 }
 
@@ -329,23 +351,157 @@ func TestSGLiveIsOff(t *testing.T) {
 	}
 }
 
-// TestSGLiveNeedsPermissions: macOS asks for exactly what is missing.
+// waitForPermissions sets how long a start waits for each permission.
+func waitForPermissions(t *testing.T, wait time.Duration) {
+	t.Helper()
+	before, pause := permissionWait, permissionPause
+	permissionWait, permissionPause = wait, 10*time.Millisecond
+	t.Cleanup(func() { permissionWait, permissionPause = before, pause })
+}
+
+// allowed is what the gateway reads of its permissions.
+func allowed(accessibility, screen, input bool) string {
+	return fmt.Sprintf(`{"accessibility": %t, "screen_recording": %t, "input_monitoring": %t}`, accessibility, screen, input)
+}
+
+// TestSGLiveAsksForOnePermission: macOS asks for the next one when the user has
+// allowed the one before, nothing asks for one that Voxt has or gets with
+// another, and then the bar opens by itself.
+func TestSGLiveAsksForOnePermission(t *testing.T) {
+	b := newBarApp(t, "")
+	waitForPermissions(t, time.Minute)
+	b.gateway.Allow(t, allowed(false, false, false))
+	b.press()
+	waits := func(permission, name string) {
+		t.Helper()
+		b.pump("the wait for "+name, func() bool { return b.sgliveNow().Missing == permission })
+		view := b.sgliveNow()
+		if view.Phase != sgliveStarting || !strings.Contains(view.Problem, "“"+name+"”") {
+			t.Errorf("%+v", view)
+		}
+		if n := b.notice; n == nil || n.text != "SGLive needs the permission “"+name+"”." || n.action != actionSGLive {
+			t.Errorf("notice %+v", n)
+		}
+		b.closeNotice()
+		if b.press(); b.notice == nil || !strings.Contains(b.notice.text, name) {
+			t.Error("the shortcut does not say what it waits for")
+		}
+	}
+	waits(proto.PermissionAccessibility, "Accessibility")
+	b.drain(50 * time.Millisecond)
+	if got := b.helper.requested(); !slices.Equal(got, []string{proto.PermissionAccessibility}) {
+		t.Fatalf("asked for %q at once", got)
+	}
+	b.gateway.Allow(t, allowed(true, false, true))
+	waits(proto.PermissionScreenRecording, "Screen Recording")
+	b.gateway.Allow(t, allowed(true, true, true))
+	b.phase(sgliveOpen)
+	b.said(`{"mic":true}`, 1)
+	if got := b.helper.requested(); !slices.Equal(got, []string{proto.PermissionAccessibility, proto.PermissionScreenRecording}) {
+		t.Errorf("asked for %q", got)
+	}
+	if b.sgliveNow().Missing != "" || b.sgliveNow().Problem != "" {
+		t.Errorf("%+v", b.sgliveNow())
+	}
+}
+
+// TestSGLiveNeedsPermissions: without an answer the start ends and names the one
+// that is missing.
 func TestSGLiveNeedsPermissions(t *testing.T) {
 	b := newBarApp(t, "")
-	b.gateway.Allow(t, `{"accessibility": true, "screen_recording": false, "input_monitoring": false}`)
+	waitForPermissions(t, 300*time.Millisecond)
+	b.gateway.Allow(t, allowed(true, true, false))
 	b.openSGLive(true)
-	b.phase(sgliveClosed)
-	if want := []string{proto.PermissionMicrophone, proto.PermissionScreenRecording, proto.PermissionInputMonitoring}; !slices.Equal(b.helper.asked, want) {
-		t.Errorf("asked for %q", b.helper.asked)
+	b.pump("the end of the start", func() bool { return b.sgliveNow().Phase == sgliveClosed && b.sgliveNow().Problem != "" })
+	if view := b.sgliveNow(); view.Missing != proto.PermissionInputMonitoring || !strings.Contains(view.Problem, "does not have the permission “Input Monitoring”") {
+		t.Errorf("%+v", view)
 	}
-	if !strings.Contains(b.sgliveNow().Problem, "these permissions: Screen Recording, Input Monitoring. Allow") {
-		t.Errorf("%+v", b.sgliveNow())
+	if n := b.notice; n == nil || n.text != "SGLive needs the permission “Input Monitoring”." {
+		t.Errorf("notice %+v", n)
 	}
 	b.gateway.Allow(t, `{"accessibility": true}`)
 	b.openSGLive(true)
 	b.phase(sgliveFailed)
 	if !strings.Contains(b.sgliveNow().Problem, "could not read which permissions") || len(b.gateway.Runs(t)) > 0 {
 		t.Errorf("unreadable: %+v", b.sgliveNow())
+	}
+}
+
+// blockedKeys is a Keychain that waits for the user.
+type blockedKeys struct {
+	memKeys
+	reading chan struct{}
+	answer  chan struct{}
+}
+
+func (k *blockedKeys) Get(string) (string, error) {
+	close(k.reading)
+	<-k.answer
+	return "", errors.New("the user said no")
+}
+
+// TestSGLiveQuitsWhileTheKeychainAsks: Voxt hung until the user answered.
+func TestSGLiveQuitsWhileTheKeychainAsks(t *testing.T) {
+	b := newBarApp(t, "")
+	keys := &blockedKeys{reading: make(chan struct{}), answer: make(chan struct{})}
+	defer close(keys.answer)
+	b.keys = keys
+	b.openSGLive(true)
+	<-keys.reading
+	ended := make(chan struct{})
+	go func() {
+		b.quitSGLive()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("it waits for the Keychain")
+	}
+}
+
+// TestSGLiveMicDoesNotOpen: the next press asks for the microphone again.
+func TestSGLiveMicDoesNotOpen(t *testing.T) {
+	b := newBarApp(t, sglivetest.ModeDeaf)
+	b.press()
+	for times := 1; times <= 2; times++ {
+		b.said(`{"mic":true}`, times)
+		b.pump("the answer", func() bool { return !b.bar.wantMic })
+		b.press()
+	}
+	b.said(`{"mic":true}`, 3)
+}
+
+// TestSGLiveEscape: Voxt passes on an Esc that it swallows as its cancel
+// shortcut, also one that ends its own recording, but no other shortcut.
+func TestSGLiveEscape(t *testing.T) {
+	b := newBarApp(t, "")
+	cancel := proto.HotkeyEventParams{Binding: proto.HotkeyCancel, Phase: proto.PhaseTrigger, Behavior: proto.BehaviorTap}
+	b.hotkeyFired(cancel) // without a bar
+	b.openSGLive(false)
+	b.phase(sgliveOpen)
+	b.startSession(session.StartRequest{Kind: store.KindTranscribe})
+	b.pump("the recording", func() bool { return b.sess.State == session.Recording })
+	b.hotkeyFired(cancel)
+	b.said(`{"stop":true}`, 1)
+	b.said(`{"hold":false}`, 1)
+	b.updateSettings(func(s *settings.Settings) { s.Features.Cancel.Keys = "Control+Option+X" })
+	b.hotkeyFired(cancel)
+	b.press()
+	b.said(`{"mic":true}`, 1)
+	b.said(`{"stop":true}`, 1)
+}
+
+// TestSGLiveLeavesOutTheCleanUpSettings: they are for the text clean-up, and the
+// test picture went without them.
+func TestSGLiveLeavesOutTheCleanUpSettings(t *testing.T) {
+	b := newBarApp(t, "", func(s *settings.Settings) {
+		providers.Put(s, settings.Provider{ID: "custom", Endpoint: "https://models.example/v1", Model: "for-clean-up", Generation: settings.Generation{ExtraBodyJSON: `{"clean": 1}`}})
+	})
+	b.openSGLive(false)
+	b.phase(sgliveOpen)
+	if input := b.run(1).Input; strings.Contains(input, "clean") {
+		t.Error("the gateway got the settings of the text clean-up")
 	}
 }
 
@@ -438,6 +594,9 @@ func TestSGLiveHeldByADictation(t *testing.T) {
 	b.said(`{"hold":true}`, 1)
 	if b.press(); b.bar.wantMic {
 		t.Error("the microphone opens during a dictation")
+	}
+	if b.sess.State != session.Recording || b.sess.Kind != store.KindTranscribe || b.sgliveNow().Phase != sgliveOpen {
+		t.Errorf("SGLive's shortcut changed the dictation or the bar: %+v, %+v", b.sess, b.sgliveNow())
 	}
 	b.cancelSession()
 	b.said(`{"hold":false}`, 1)
