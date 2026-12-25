@@ -234,6 +234,23 @@ final class PointerTests: XCTestCase {
         return try XCTUnwrap(context.makeImage())
     }
 
+    /// The first act of a reply opened another page, and the second was planned on the page before.
+    func testAPlaceIsComparedAlsoAfterAnActOfTheSameLook() throws {
+        let page = try image([]), next = try image([CGRect(x: 40, y: 40, width: 20, height: 20)])
+        func spot(_ x: CGFloat, listed: Bool) -> SpotFound<String> {
+            SpotFound(labels: ["Send"], point: CGPoint(x: x - 800, y: 100), element: "send", listed: listed, presses: [])
+        }
+        func redrawn(_ now: CGImage?, _ spots: SpotFound<String>...) -> ScreenMiss? {
+            PointerRules.redrawn(page, { now }, at: spots, display: CGRect(x: -800, y: 0, width: 800, height: 400))
+        }
+        XCTAssertNil(redrawn(next, spot(100, listed: true)), "its name was checked")
+        XCTAssertEqual(redrawn(next, spot(100, listed: false)), .redrawn)
+        XCTAssertNil(redrawn(next, spot(600, listed: false)), "the change is elsewhere")
+        XCTAssertEqual(redrawn(next, spot(600, listed: false), spot(100, listed: false)), .redrawn, "the end of a drag")
+        XCTAssertEqual(redrawn(nil, spot(600, listed: false)), .noPicture)
+        XCTAssertNil(redrawn(nil, spot(100, listed: true)), "it needs no picture")
+    }
+
     /// The picture has half as many pixels as the display has points.
     func testPixelsAroundAPoint() throws {
         let before = try image([])
@@ -419,11 +436,22 @@ final class PointerTests: XCTestCase {
 
     func testAScroll() throws {
         let run = try Run()
-        run.gate.finish("a", run.run.scroll(300, at: b))
-        XCTAssertEqual(run.events, [.scroll(300, at: b)])
+        run.gate.finish("a", run.run.scroll(300, at: b) { point in
+            XCTAssertEqual(point, self.b)
+            XCTAssertEqual(run.events, [.move(self.b)], "checked after the hover")
+            return nil
+        })
+        XCTAssertEqual(run.events, [.move(b), .scroll(300, at: b)])
+        let covered = try Run()
+        covered.gate.finish("a", covered.run.scroll(300, at: b) { _ in .notItsWindow })
+        XCTAssertEqual(covered.events, [.move(b)], "the hover opened something of another app")
+        XCTAssertEqual(covered.result, ScreenOutcome.failed)
+        let here = try Run()
+        here.gate.finish("a", here.run.scroll(300, at: nil) { _ in .notItsWindow })
+        XCTAssertEqual(here.events, [.scroll(300, at: nil)], "where the pointer is already")
         let stopped = try Run()
         _ = stopped.gate.userInput()
-        stopped.gate.finish("a", stopped.run.scroll(300, at: nil))
+        stopped.gate.finish("a", stopped.run.scroll(300, at: b) { _ in nil })
         XCTAssertEqual(stopped.events, [])
         XCTAssertEqual(stopped.result, ScreenOutcome.refused)
     }

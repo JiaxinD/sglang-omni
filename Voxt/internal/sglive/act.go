@@ -110,6 +110,9 @@ func (a Act) judge(target proto.ScreenTargetResult, looked Look) (j judgement) {
 			label = a.Element // one name can be that of a whole canvas
 		}
 		j.again = append(j.again, sameLabel(label))
+		if a.Control == 0 && a.Element != "" {
+			j.again = append(j.again, sameLabel(a.Element)) // the next try may come without the mark
+		}
 		if len(target.Labels) > 0 && leaves.MatchString(label) {
 			j.again = nil // Cancel in the dialog of an unsure Delete
 		}

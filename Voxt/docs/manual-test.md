@@ -1327,7 +1327,7 @@ Developer ID 签名、公证、发布和更新的测试见 [release.md](release.
 
 gateway 带 `--client-screen` 运行时，看屏幕、点击、打字和拖拽都由 Voxt 来做（[sglive.md](sglive.md)）。只测这个模式；默认不启用，不影响其他各节。测试时屏幕画面会发到你给 gateway 设的模型地址，先关掉不想让它看到的窗口。
 
-点击、拖拽和按键都是真的，只在下面的测试页上做。如果这个版本还不支持某个动作，任务会说明做不了：写“这个版本没有”，不算 ✗。
+点击、拖拽和按键都是真的，除了 12.9 写明的几处，只在下面的测试页上做。如果这个版本还不支持某个动作，任务会说明做不了：写“这个版本没有”，不算 ✗。
 
 **12.1 准备**
 - **做**：
@@ -1364,8 +1364,9 @@ gateway 带 `--client-screen` 运行时，看屏幕、点击、打字和拖拽�
   $("delete").onclick = () => $("deletes").textContent++;
   addEventListener("keydown", e => { if (!e.repeat) { held.add(e.code); show("down " + e.code); } });
   addEventListener("keyup", e => { held.delete(e.code); show("up " + e.code); });
-  addEventListener("mousedown", () => { held.add("mouse"); show("mouse down"); });
-  addEventListener("mouseup", () => { held.delete("mouse"); show("mouse up"); });
+  // A click on the blank changes nothing on the page.
+  addEventListener("mousedown", e => { if (e.target.id !== "blank") { held.add("mouse"); show("mouse down"); } });
+  addEventListener("mouseup", () => { if (held.delete("mouse")) show("mouse up"); });
   $("pad").onmousedown = e => { pen.beginPath(); pen.moveTo(e.offsetX, e.offsetY); };
   $("pad").onmousemove = e => { if (e.buttons) { pen.lineTo(e.offsetX, e.offsetY); pen.stroke(); } };
   if (location.hash === "#rename") setTimeout(() => $("delete").textContent = "Delete all", 60000);
@@ -1456,7 +1457,7 @@ gateway 带 `--client-screen` 运行时，看屏幕、点击、打字和拖拽�
 - **做**：
   1. 用三个任务，每个至少有 4 个动作：“点 Green 五次，一次一次点”“在系统设置里依次打开‘显示器’‘声音’‘通用’‘键盘’”“在 TextEdit 里新建文稿，写一句话，全选，再加粗”。每个任务做 3 遍，模型和网络前后要一样。
   2. **之前**：gateway 用 `--desktop` 启动，由它自己操作（权限见 [SGLive 的 README](../../examples/sglive/README.md)）。**之后**：换成 `--client-screen`。每个任务的每种方式都重启一次 gateway，做完 3 遍再读 `curl -s http://127.0.0.1:8900/metrics`：`action_interval_ms` 是相邻两个动作的间隔，也包括两遍之间的等待，所以看 `p50`，不看 `p90`；`model_ms` 是其中模型用的时间。
-  3. 只在“之后”数按压方式。开始前运行 `LOG=~/Library/Logs/VoxtNew/voxtnew.log; START=$(wc -l < "$LOG")`，每个 App 里点 10 个有名字的控件，然后运行：
+  3. 只在“之后”数按压方式。开始前运行 `LOG=~/Library/Logs/VoxtNew/voxtnew.log; START=$(wc -l < "$LOG")`，每个 App 里点 10 次下表里写的目标，不点别的；卡片来问就选“不允许”，换一个目标。然后运行：
 
 ```sh
 tail -n +$((START + 1)) "$LOG" | grep -oE 'screen\.act: (done|unsure) (ax|mouse)' | sort | uniq -c
@@ -1497,15 +1498,13 @@ tail -n +$((START + 1)) "$LOG" | grep -oE 'screen\.act: (done|unsure) (ax|mouse)
 | 系统设置：依次打开四页 | | | | |
 | TextEdit：新建、写、全选、加粗 | | | | |
 
-**第 12.9 步的按压方式表**（列出的控件，每个 App 点 10 个）：
+**第 12.9 步的按压方式表**（每个 App 点 10 次，同一个目标可以重复点）：
 
-| App | `ax`（不动鼠标） | `mouse`（真鼠标） | 没点成 | 备注 |
+| App 和目标 | `ax`（不动鼠标） | `mouse`（真鼠标） | 没点成 | 备注 |
 |---|---|---|---|---|
-| Chrome | | | | |
-| 系统设置 | | | | |
-| 访达 | | | | |
-| TextEdit | | | | |
-| VS Code 或 Slack | | | | |
+| Chrome：测试页的 Blue 和 Green | | | | |
+| 系统设置：侧栏的页面，不动页面里的开关 | | | | |
+| 访达：侧栏的文件夹 | | | | |
 
 **每一步的结果**：写步骤编号加“✓ / ✗ + 一句话”，例如“3.3 ✗ 卡片里的下拉菜单点不开”。✗ 的步骤附上截图和诊断信息；和速度有关的，写上当时 `pgrep` 里有没有别的模型进程（别的线程的回归会让时间变长）。
 

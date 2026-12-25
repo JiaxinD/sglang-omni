@@ -141,7 +141,7 @@ extension ScreenMiss {
     static let password = ScreenMiss(result: ScreenOutcome.failed, message: "A password question is at that point")
     static let nobody = ScreenMiss(result: ScreenOutcome.failed, message: "No window takes a click at that point")
     static let noScroll = ScreenMiss(result: ScreenOutcome.failed, message: "The window in front cannot be scrolled: something is over its middle")
-    static let notItsWindow = ScreenMiss(result: ScreenOutcome.failed, message: "No window of the app in front is at that point")
+    public static let notItsWindow = ScreenMiss(result: ScreenOutcome.failed, message: "No window of the app in front is at that point")
     public static let noPicture = ScreenMiss(result: ScreenOutcome.failed, message: "The screen could not be compared with the look")
 }
 
@@ -200,6 +200,18 @@ public enum PointerRules {
         if tree.same(a, b) { return true }
         return nested && !PressRules.isPage(a, in: tree) && !PressRules.isPage(b, in: tree)
             && (PressRules.contains(a, b, in: tree) || PressRules.contains(b, a, in: tree))
+    }
+
+    /// Whether the picture changed since the look around the spots that no listed
+    /// control vouches for, also when an act of the same look changed it: what is there now, nobody planned on.
+    public static func redrawn<Element>(_ then: CGImage, _ now: () -> CGImage?, at spots: [SpotFound<Element>], display: CGRect) -> ScreenMiss? {
+        let points = spots.filter { !$0.listed }.map(\.point)
+        guard !points.isEmpty else { return nil }
+        guard let now = now() else { return .noPicture }
+        let same = points.allSatisfy {
+            ScreenPixels.same(then, now, around: CGPoint(x: $0.x - display.minX, y: $0.y - display.minY), display: display.size)
+        }
+        return same ? nil : .redrawn
     }
 
     /// Where a scroll goes: to the point that was asked for, else nil for the

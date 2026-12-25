@@ -71,8 +71,12 @@ public final class PointerRun {
         return Self.done
     }
 
-    public func scroll(_ dy: Int, at point: CGPoint?) -> ScreenActResult {
-        gate.post(job, via: ScreenVia.mouse, event: { post(.scroll(dy, at: point)) }) ?? Self.done
+    /// point: nil where the pointer is, else the pointer goes there first, and
+    /// before runs after that.
+    public func scroll(_ dy: Int, at point: CGPoint?, before: (CGPoint) -> ScreenMiss?) -> ScreenActResult {
+        // Note (Jiaxin Deng): nothing says that macOS scrolls what is at the place in the event and not what is under the pointer.
+        if let point, let why = hover(point) ?? before(point).map({ ScreenActResult($0) }) { return why }
+        return gate.post(job, via: ScreenVia.mouse, event: { post(.scroll(dy, at: point)) }) ?? Self.done
     }
 
     /// The points of a stroke after its first, close enough for an app to follow.

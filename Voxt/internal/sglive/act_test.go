@@ -164,7 +164,9 @@ func TestHandRepeatsNoUnsureKey(t *testing.T) {
 // The model need not write its mark again for a message that may be out.
 func TestHandRepeatsNoUnsureMarkedAct(t *testing.T) {
 	enter, click := Act{Action: proto.ScreenKey, View: "v1", Key: "Enter"}, clicking("v1", "").Arguments
-	for _, act := range []Act{enter, click} {
+	x, y := 500.0, 500.0
+	place := Act{Action: proto.ScreenClick, View: "v1", X: &x, Y: &y, Element: "the arrow"}
+	for _, act := range []Act{enter, click, place} {
 		var h Hand
 		h.Begin("a", &clickScreen{labels: []string{"Message"}, field: true, press: Result{Result: Unsure}})
 		marked := act

@@ -211,7 +211,8 @@ final class ScreenAct: @unchecked Sendable {
             return settled(job, aim, r, at: monotonicMs(), since: before, near: spot.point)
         }
         // Before the hover, which can highlight what is there.
-        if let miss = redrawn(seen, found.filter { !$0.listed }.map(\.point)) { return ScreenActResult(miss) }
+        let now = { ScreenWindow.displayNow(seen.target, hiding: pid_t(seen.hide)) }
+        if let miss = PointerRules.redrawn(seen.picture, now, at: found, display: seen.target.display) { return ScreenActResult(miss) }
         guard let mouse = MouseEvents() else { return ScreenActResult(.noEvent) }
         let run = PointerRun(gate: gate, job: job, post: mouse.post)
         let r: ScreenActResult
@@ -241,7 +242,11 @@ final class ScreenAct: @unchecked Sendable {
             switch PointerRules.scrollPoint(asked: asked, pointer: pointer, target: seen.target, owner: WindowAt.pid) {
             case .failure(let miss): return ScreenActResult(miss)
             case .success(let point):
-                r = run.scroll(dy, at: point)
+                r = run.scroll(dy, at: point) { point in
+                    before = self.before(seen, nil)
+                    if case .failure(let miss) = again(0..<0) { return miss }
+                    return WindowAt.pid(point) == seen.target.pid ? nil : .notItsWindow
+                }
             }
         }
         return settled(job, aim, r, at: monotonicMs(), since: before, near: near)
@@ -284,18 +289,6 @@ final class ScreenAct: @unchecked Sendable {
         default:
             return ScreenActResult(result: ScreenOutcome.unsure, message: "The app did not confirm the press (\(error.rawValue))", via: ScreenVia.ax)
         }
-    }
-
-    /// Whether the screen changed around points since the look. An act of the
-    /// same view changes it itself, so then nothing is compared.
-    private func redrawn(_ seen: SeenView, _ points: [CGPoint]) -> ScreenMiss? {
-        guard !points.isEmpty, lock.withLock({ actedOn }) != seen.id else { return nil }
-        guard let now = ScreenWindow.displayNow(seen.target, hiding: pid_t(seen.hide)) else { return .noPicture }
-        let display = seen.target.display
-        let same = points.allSatisfy {
-            ScreenPixels.same(seen.picture, now, around: CGPoint(x: $0.x - display.minX, y: $0.y - display.minY), display: display.size)
-        }
-        return same ? nil : .redrawn
     }
 
     /// Whether a drag passes over one of Voxt's windows, where a stop would drop it.
