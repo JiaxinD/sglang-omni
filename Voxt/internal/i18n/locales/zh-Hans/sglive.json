@@ -1,0 +1,13 @@
+{
+  "Choose a model for SGLive in its settings.": "请在 SGLive 的设置里选择模型。",
+  "The service of SGLive's model changed. Choose a model again in the settings of SGLive.": "SGLive 所用模型的服务已更改，请在 SGLive 的设置里重新选择模型。",
+  "SGLive needs a speech model to hear you. Download one, or set up an online service, in Settings → Speech models.": "SGLive 需要语音识别模型才能听你说话。请到“设置 → 语音识别模型”下载一个，或设置在线服务。",
+  "Before SGLive opens, read and allow what it sends in its settings.": "打开 SGLive 之前，请先在它的设置里阅读并允许它发送的内容。",
+  "Voxt was updated. Quit and reopen Voxt, then open SGLive.": "Voxt 已更新。请退出并重新打开 Voxt，再打开 SGLive。",
+  "SGLive did not start, because Voxt could not read which permissions it has. Try again.": "SGLive 没有启动，因为 Voxt 读不到它有哪些权限。请重试。",
+  "SGLive did not start, because Voxt could not read the model's key from the Keychain.": "SGLive 没有启动，因为 Voxt 无法从钥匙串读取模型的 API Key。",
+  "SGLive took too long to start. Try again.": "SGLive 启动时间过长，请重试。",
+  "SGLive ended unexpectedly. What it was doing may be half done.": "SGLive 意外退出，它正在做的事可能只完成了一半。",
+  "SGLive could not start. The Logs page has the details.": "SGLive 无法启动，详情见“日志”页。",
+  "SGLive did not start, because Voxt does not have these permissions: %s. Allow Voxt for each in System Settings → Privacy & Security, then try again. If that does not help, quit and reopen Voxt.": "SGLive 没有启动，因为 Voxt 缺少以下权限：%s。请在“系统设置 → 隐私与安全性”里逐项允许 Voxt，然后重试。如果还不行，请退出并重新打开 Voxt。"
+}
