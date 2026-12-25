@@ -719,6 +719,9 @@ def test_the_model_is_offered_only_what_the_client_can_do() -> None:
     assert b"write hold KEY MS" in run.stdout
     refused = run.stdout.split(b"You cannot ")[-1]
     assert refused.startswith(b"right-click or click with a key held yet.")
+    # Without the rule, Return in a chat box sends unasked: nothing on the screen says that it does.
+    assert b"then ask enter, where enter sends a message" in run.stdout
+    assert b"\nask click #N " in run.stdout
 
 
 @pytest.mark.parametrize(

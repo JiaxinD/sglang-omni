@@ -66,7 +66,8 @@ type judgement struct {
 	again    []string // names what it presses: that may not be pressed twice when the first try is unsure
 }
 
-// judge says what the user is asked about a at target, planned on looked.
+// judge says what the user is asked about a at target, planned on looked. The
+// model's mark comes last: it adds a question and changes none.
 func (a Act) judge(target proto.ScreenTargetResult, looked Look) (j judgement) {
 	for _, label := range target.Labels {
 		if risky.MatchString(label) {
@@ -99,6 +100,11 @@ func (a Act) judge(target proto.ScreenTargetResult, looked Look) (j judgement) {
 			} else {
 				j.Said = shortLabel(a.Element)
 			}
+		} else if a.Ask {
+			j.Action, j.What, j.Unnamed, j.final = a.Action, shortLabel(label), label == "", true
+			if a.Control == 0 && len(target.Labels) > 0 {
+				j.Said = shortLabel(a.Element)
+			}
 		}
 		if j.Said != "" && a.Control == 0 {
 			label = a.Element // one name can be that of a whole canvas
@@ -129,6 +135,8 @@ func (a Act) judge(target proto.ScreenTargetResult, looked Look) (j judgement) {
 			if j.Action, j.What = a.Action, a.Key; about != "" {
 				j.What += " (" + about + ")"
 			}
+		} else if a.Ask {
+			j.Action, j.What, j.final = a.Action, a.Key, true
 		}
 	default: // a scroll presses nothing, whatever the pointer is on
 		return judgement{}
@@ -150,8 +158,8 @@ func (a Act) judgeDrag(target proto.ScreenTargetResult, looked Look) (j judgemen
 		} else if !Risky(names, "") {
 			j.Said = shortLabel(a.Element)
 		}
-	} else if looked.changesSecurity(a, target) {
-		j.Action, j.What, j.To = a.Action, dragText(target.Labels), dragText(target.Ends)
+	} else if security := looked.changesSecurity(a, target); security || a.Ask {
+		j.Action, j.What, j.To, j.final = a.Action, dragText(target.Labels), dragText(target.Ends), !security
 		if len(names) == 0 {
 			j.Said = shortLabel(a.Element)
 		}

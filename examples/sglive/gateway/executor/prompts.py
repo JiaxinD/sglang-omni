@@ -105,11 +105,13 @@ To select several items of a list together, hold a key during the click: click {
 # After every other line too, for the same reason.
 ASK_RULE = """
 Put ask in front of an action that pays, places an order or a booking, sends or publishes something, contacts someone, or deletes for good. The user is then asked before it runs. For example:
-ask click X Y Subscribe
+ask click {target} Subscribe
 type TEXT, then ask enter, where enter sends a message
 Never put ask in front of anything else. Saving, moving, replacing and filling a cart are ordinary actions:
-click X Y Save
-click X Y Add to cart $20"""
+click {target} Save
+click {target} Add to cart $20""".format(
+    target="#N" if CLIENT else "X Y"
+)
 # What helps in one application only: app_notes/some-name.txt joins the prompt while a window with "some name" in its title
 # is in front, so no other task carries it.
 APP_NOTES = {
@@ -185,9 +187,7 @@ DRAW_PROMPT = (
 )
 if MACOS or not DESKTOP:
     SYSTEM_PROMPT += HELD_CLICK_RULE.format(key="Command" if MACOS else "Control")
-if not CLIENT:
-    # With a client screen the client asks the user, and it does not get the mark.
-    SYSTEM_PROMPT += ASK_RULE
+SYSTEM_PROMPT += ASK_RULE
 TOOLS_PROMPT = (
     "You control a web browser for a user who talks to you by voice. Act on the browser with the tools. "
     + BATCH_RULE
@@ -346,9 +346,9 @@ def app_note(active_window: str) -> str:
 
 
 def uses_pixel_coordinates(model: str) -> bool:
-    """Claude and DeepSeek place clicks more accurately in screenshot pixels than on a 0-1000 grid."""
+    """Claude, DeepSeek and Kimi K3 place clicks more accurately in screenshot pixels than on a 0-1000 grid."""
     name = model.strip().lower().rsplit("/", 1)[-1]
-    return name.startswith(("claude-", "deepseek"))
+    return name.startswith(("claude-", "deepseek", "kimi-k3"))
 
 
 def pixel_coords_sentence(image_size: tuple[int, int]) -> str:

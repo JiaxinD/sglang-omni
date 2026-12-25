@@ -103,6 +103,7 @@ func TestHandClicks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		labels  []string
 		element string
+		ask     bool   // the model's mark
 		view    string // "v1" if empty
 		no      bool
 		at      string // before this step comes cancel
@@ -115,6 +116,9 @@ func TestHandClicks(t *testing.T) {
 		"a risky control":      {labels: []string{"Send"}, steps: asked, want: Result{Result: Done, Confirmed: true}},
 		"a risky aim":          {labels: []string{"→"}, element: "the Send button", steps: []string{"watch", "front", "target", "confirm click → called the Send button", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
 		"a risky label around": {labels: []string{"OK", "Delete 3 files?"}, steps: []string{"watch", "front", "target", "confirm click OK (Delete 3 files?)", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
+		"a marked control":     {labels: []string{"Subscribe"}, ask: true, steps: []string{"watch", "front", "target", "confirm click Subscribe", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
+		"a marked risky one":   {labels: []string{"OK", "Delete 3 files?"}, ask: true, steps: []string{"watch", "front", "target", "confirm click OK (Delete 3 files?)", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
+		"a marked icon":        {ask: true, steps: []string{"watch", "front", "target", "confirm click  without a name", "front", "press t1"}, want: Result{Result: Done, Confirmed: true}},
 		"a no":                 {labels: []string{"Send"}, no: true, steps: asked[:4], want: refusedFor(errDeclined)},
 		"an old look":          {view: "v0", steps: plain[:3], want: Result{Result: ViewChanged, Message: "Another window."}},
 		"no watch":             {broken: errors.New("Voxt has no Accessibility permission."), steps: plain[:1], want: Result{Result: Failed, Message: "Voxt has no Accessibility permission."}},
@@ -142,7 +146,9 @@ func TestHandClicks(t *testing.T) {
 			if view == "" {
 				view = "v1"
 			}
-			if got := outcome(&h, clicking(view, tc.element)); got != tc.want {
+			click := clicking(view, tc.element)
+			click.Arguments.Ask = tc.ask
+			if got := outcome(&h, click); got != tc.want {
 				t.Errorf("%+v, want %+v", got, tc.want)
 			}
 			if !slices.Equal(screen.steps, tc.steps) {
@@ -181,19 +187,23 @@ func TestHandPoints(t *testing.T) {
 		ends      []string
 		ask       string // empty: it does not ask
 	}{
-		"a point":                  {`{"action":"click","view":"v1","x":0,"y":512.5,"ms":800}`, nil, nil, ""},
-		"a point on Delete":        {`{"action":"click","view":"v1","x":1,"y":1}`, []string{"Mail 1", "Delete"}, nil, "confirm click Mail 1 (Delete)"},
-		"a point the model fears":  {`{"action":"click","view":"v1","x":1,"y":1,"element":"Pay"}`, nil, nil, "confirm click Pay"},
-		"a double click":           {`{"action":"double_click","view":"v1","control":3}`, []string{"Send"}, nil, "confirm double_click Send"},
-		"a plain drag":             {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Report"}, []string{"Archive"}, ""},
-		"a drag from Delete":       {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Delete"}, []string{"Archive"}, "confirm drag Delete to Archive"},
-		"a drag to Delete":         {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Report"}, []string{"Delete"}, "confirm drag Report to Delete"},
-		"both ends are risky":      {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Payment received"}, []string{"Mailboxes", "Deleted Items"}, "confirm drag Payment received to Mailboxes (Deleted Items)"},
-		"from nothing to Send":     {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]],"element":"it"}`, nil, []string{"Send"}, "confirm drag  to Send"},
-		"a drag the model fears":   {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]],"element":"to delete it"}`, []string{"Report"}, nil, "confirm drag Report called to delete it"},
-		"a part of a canvas":       {`{"action":"click","view":"v1","x":1,"y":1,"element":"Buy 500 gems"}`, []string{"Game board"}, nil, "confirm click Game board called Buy 500 gems"},
-		"a scroll":                 {`{"action":"scroll","view":"v1","dy":-300}`, nil, nil, ""},
-		"a scroll over the button": {`{"action":"scroll","view":"v1","dy":300,"element":"Send"}`, []string{"Send"}, nil, ""},
+		"a point":                   {`{"action":"click","view":"v1","x":0,"y":512.5,"ms":800}`, nil, nil, ""},
+		"a point on Delete":         {`{"action":"click","view":"v1","x":1,"y":1}`, []string{"Mail 1", "Delete"}, nil, "confirm click Mail 1 (Delete)"},
+		"a point the model fears":   {`{"action":"click","view":"v1","x":1,"y":1,"element":"Pay"}`, nil, nil, "confirm click Pay"},
+		"a double click":            {`{"action":"double_click","view":"v1","control":3}`, []string{"Send"}, nil, "confirm double_click Send"},
+		"a plain drag":              {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Report"}, []string{"Archive"}, ""},
+		"a marked drag":             {`{"action":"drag","view":"v1","ask":true,"strokes":[[[1,2],[3,4]]]}`, []string{"Report"}, []string{"Archive"}, "confirm drag Report to Archive"},
+		"a marked double click":     {`{"action":"double_click","view":"v1","ask":true,"control":1}`, []string{"Report"}, nil, "confirm double_click Report"},
+		"a marked place":            {`{"action":"click","view":"v1","ask":true,"x":1,"y":2,"element":"the arrow"}`, nil, nil, "confirm click the arrow"},
+		"a marked part of a canvas": {`{"action":"click","view":"v1","ask":true,"x":1,"y":2,"element":"the shop"}`, []string{"Game board"}, nil, "confirm click Game board called the shop"},
+		"a drag from Delete":        {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Delete"}, []string{"Archive"}, "confirm drag Delete to Archive"},
+		"a drag to Delete":          {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Report"}, []string{"Delete"}, "confirm drag Report to Delete"},
+		"both ends are risky":       {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]]}`, []string{"Payment received"}, []string{"Mailboxes", "Deleted Items"}, "confirm drag Payment received to Mailboxes (Deleted Items)"},
+		"from nothing to Send":      {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]],"element":"it"}`, nil, []string{"Send"}, "confirm drag  to Send"},
+		"a drag the model fears":    {`{"action":"drag","view":"v1","strokes":[[[1,2],[3,4]]],"element":"to delete it"}`, []string{"Report"}, nil, "confirm drag Report called to delete it"},
+		"a part of a canvas":        {`{"action":"click","view":"v1","x":1,"y":1,"element":"Buy 500 gems"}`, []string{"Game board"}, nil, "confirm click Game board called Buy 500 gems"},
+		"a scroll":                  {`{"action":"scroll","view":"v1","dy":-300}`, nil, nil, ""},
+		"a scroll over the button":  {`{"action":"scroll","view":"v1","dy":300,"element":"Send"}`, []string{"Send"}, nil, ""},
 	} {
 		var h Hand
 		screen := &clickScreen{labels: tc.labels, ends: tc.ends, press: Result{Result: Done}}
@@ -213,7 +223,7 @@ func TestHandPoints(t *testing.T) {
 			proto.ScreenTargetParams
 			Element string `json:"element,omitempty"`
 		}{screen.act, e.Arguments.Element})
-		if err != nil || !sameJSON(t, sent, []byte(tc.arguments)) {
+		if err != nil || !sameJSON(t, sent, []byte(strings.Replace(tc.arguments, `"ask":true,`, "", 1))) { // the mark is not for the helper
 			t.Errorf("%s: the screen got %s, %v", name, sent, err)
 		}
 	}

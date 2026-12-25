@@ -282,6 +282,8 @@ public extension PasteParams {
     init(typing text: String, verifyMs: Int) {
         self.text = text
         self.verifyMs = verifyMs
+        // Note (Jiaxin Deng): a slow app may read the clipboard late, so it has as long as after a dictation: 1000 ms of checks and 500 ms.
+        restoreDelayMs = max(0, 1500 - verifyMs)
     }
 }
 
@@ -351,6 +353,15 @@ public enum InputAct {
             guard miss == .voxtFocus, gate.stopped(job) == nil, clock.now() < end else { return miss }
             await clock.sleep(focusPollMs)
         }
+    }
+
+    /// Presses keys once check finds nothing wrong right before them. before sees the screen ahead of that last check.
+    public static func press(_ job: String, _ gate: PressGate, ms: Double, clock: ActClock, check: () async -> ScreenMiss?, before: () async -> Void,
+                             down: () -> Void, up: @escaping () -> Void, held: () async -> ScreenMiss?) async -> ScreenActResult {
+        if let miss = await ready(job, gate, clock: clock, check: check) { return ScreenActResult(miss) }
+        await before()
+        if let miss = await check() { return ScreenActResult(miss) }
+        return await hold(job, gate, ms: ms, clock: clock, down: down, up: up, check: held)
     }
 
     /// Presses keys and holds them for ms. The gate lets them go before this
