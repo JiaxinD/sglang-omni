@@ -239,16 +239,21 @@ def holds_switch(element: AXUIElementRef) -> bool:
     return bool(stack)
 
 
-def page_urls(element: AXUIElementRef) -> Iterator[str]:
-    """The addresses of the page an element is in and of the pages around it; none for the browser's own controls."""
+def web_pages(element: AXUIElementRef) -> Iterator[AXUIElementRef]:
+    """The page an element is in and the pages around it; none for the browser's own controls."""
     for _ in range(MAX_VISITS):
         if attribute(element, "AXRole") == "AXWebArea":
-            url = attribute(element, "AXURL")
-            if url is not None:
-                yield str(url)
+            yield element
         element = attribute(element, "AXParent")
         if element is None:
             break
+
+
+def page_urls(element: AXUIElementRef) -> Iterator[str]:
+    for page in web_pages(element):
+        url = attribute(page, "AXURL")
+        if url is not None:
+            yield str(url)
 
 
 def bounds(element: AXUIElementRef) -> Rectangle | None:

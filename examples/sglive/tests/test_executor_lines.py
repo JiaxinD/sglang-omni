@@ -2692,6 +2692,7 @@ def test_mac_table_refresh_and_window_change(monkeypatch, switch_window):
     page.screenshot = AsyncMock(return_value=b"same")
     control = {"role": "button", "name": "Other", "rect": (0, 0, 50, 50)}
     page.page_ready = AsyncMock(return_value=False)
+    page.on_web_page.return_value = False
     page.elements = AsyncMock(
         side_effect=[[], [], [control], [control], [control], [control]]
     )
@@ -2719,9 +2720,18 @@ def test_mac_table_refresh_and_window_change(monkeypatch, switch_window):
 
 
 def two_acts_on_a_mac(
-    monkeypatch, second: str, draw, controls=(), hit: str = "", replies=()
+    monkeypatch,
+    second: str,
+    draw,
+    controls=(),
+    hit: str = "",
+    replies=(),
+    web=(),
+    hits=None,
 ) -> tuple[Mock, list[str], AsyncMock]:
-    """Runs a reply that clicks at 100 100 and then does second. draw(acts) is the screen after so many acts."""
+    """Runs a reply that clicks at 100 100 and then does second. draw(acts) is the screen after so many acts.
+    web: which places, by their x, are on a web page.
+    """
     patch_all(monkeypatch, "executor", "DESKTOP", True)
     patch_all(monkeypatch, "executor", "MACOS", True)
     monkeypatch.setattr(executor_browser, "SETTLE_S", 0)
@@ -2734,8 +2744,16 @@ def two_acts_on_a_mac(
     page.elements = AsyncMock(return_value=list(controls))
     page.in_place = Mock(return_value=True)
     page.action_hits = AsyncMock(
-        side_effect=lambda *_: (("element", hit),) if page.act.await_count else ()
+        side_effect=hits
+        or (
+            lambda _, action: (
+                (("web", hit if page.act.await_count else ""),)
+                if action.get("x") in web
+                else (("element", hit),) if page.act.await_count else ()
+            )
+        )
     )
+    page.on_web_page = lambda hits: any(element == "web" for element, _ in hits)
     page.security_switch.return_value = None
     page.buttons_within.return_value = []
     page.presses_checkout.return_value = False
@@ -2861,6 +2879,82 @@ def test_mac_asks_before_a_later_click_on_a_risky_button(
     assert acts_of(page) == ["click"]
     confirm.assert_awaited_once()
     assert confirm.await_args.args[0]["target"] == name
+
+
+@pytest.mark.parametrize("kind", ["click", "double"])
+@pytest.mark.parametrize("listed", [True, False])
+def test_mac_does_one_click_on_a_web_page_and_looks_again(
+    monkeypatch, kind: str, listed: bool
+) -> None:
+    """The page can still hang from the first click, and then nothing tells what the second one will press."""
+    second = f"{kind} 700 600 Old"
+    control = {"role": "button", "name": "Old", "rect": (850, 450, 950, 510)}
+    page, prompts, confirm = two_acts_on_a_mac(
+        monkeypatch,
+        second,
+        new_corner,
+        [control] if listed else [],
+        hit="Delete",
+        web=(100, 700),
+    )
+    assert acts_of(page) == ["click"]
+    assert "only one click is done before you look again" in prompts[1]
+    # There is no question about a click that is not done.
+    confirm.assert_not_awaited()
+    # One picture for each reply and one while the page settles: none is for the click that is not done.
+    assert page.screenshot.await_count == len(prompts) + 1
+
+
+def test_mac_counts_up_on_a_web_page_past_the_guard_for_a_dead_button(
+    monkeypatch,
+) -> None:
+    """One click a reply must not make a counter look like a button that does nothing."""
+
+    def counter(acts: int) -> Image.Image:
+        image = Image.new("RGB", (1280, 800), "white")
+        ImageDraw.Draw(image).text((640, 300), str(acts), fill="black", font_size=30)
+        return image
+
+    plus = "click 100 100 Mail"
+    # A model that has read SKIPPED writes one click a reply from then on.
+    page, prompts, _ = two_acts_on_a_mac(
+        monkeypatch, plus, counter, replies=[plus] * 13, web=(100,)
+    )
+    assert page.act.await_count == 14
+    assert "SMALL CHANGE" in prompts[-1]
+
+
+def test_mac_does_not_press_a_place_it_cannot_read_after_a_click_on_a_web_page(
+    monkeypatch,
+) -> None:
+    places = iter([(("web", ""),)])
+
+    async def hits(*_):
+        if (place := next(places, None)) is None:
+            raise PlaywrightError("no answer")
+        return place
+
+    page, prompts, _ = two_acts_on_a_mac(
+        monkeypatch, "click 700 600 Old", new_corner, web=(100, 700), hits=hits
+    )
+    assert acts_of(page) == ["click"]
+    assert "only one click is done before you look again" in prompts[1]
+
+
+@pytest.mark.parametrize(
+    ("second", "web"),
+    [
+        ("click 700 600 Old", (100,)),
+        ("click 700 600 Old", (700,)),
+        ("click 700 600 Old", ()),
+        ("scroll 700 600 0 300", (100, 700)),
+        ("key a", (100, 700)),
+    ],
+)
+def test_mac_does_other_later_acts_as_before(monkeypatch, second: str, web) -> None:
+    page, prompts, _ = two_acts_on_a_mac(monkeypatch, second, new_corner, web=web)
+    assert page.act.await_count == 2
+    assert "SKIPPED" not in prompts[1]
 
 
 def test_the_first_look_at_a_browser_lists_its_page(monkeypatch):

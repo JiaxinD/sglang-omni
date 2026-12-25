@@ -9,7 +9,7 @@ import json
 import logging
 import os
 import time
-from contextlib import AsyncExitStack, aclosing, nullcontext
+from contextlib import AsyncExitStack, aclosing, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable, Protocol
@@ -317,6 +317,7 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
         ):
             needs_settle = False
             skipped_step, skips = None, 0
+            held_web_click = False
             lost_replies = 0
             for step in range(MAX_STEPS):
                 if step and self.may_act.is_set():
@@ -607,7 +608,10 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                 ]
                 recent_screen_actions = repeats[-3:]
                 only_small = (
-                    len(repeats) == SMALL_CHANGE_REPEATS
+                    # Note (Jiaxin Deng): of several clicks in a reply only the last gets a note, so they never fill this
+                    # guard. Cut to one click a reply, a counter on a web page ended as stuck after ten.
+                    not held_web_click
+                    and len(repeats) == SMALL_CHANGE_REPEATS
                     and len({history_parts(line)[0] for line in repeats}) == 1
                     and all(
                         history_parts(line)[1].startswith(
@@ -724,6 +728,7 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                 typed_text, unfinished = "", False
                 batch: list[tuple[int, int]] = []
                 communication_results = 0
+                clicked_web_page = False
                 last_screen_result = ""
                 pending_question = None
                 self.usage = {}
@@ -1126,6 +1131,33 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                             ) or presses_focused(action)
                             recheck = not DESKTOP and (aimed or typed)
                         fresh_look = skipped_step == step - 1
+                        is_click = action["action"] in ("click", "double_click")
+                        # Note (Jiaxin Deng): while a page hangs from the first click, Chromium still describes the old
+                        # page, and the second one landed on the Delete of the next page without a question.
+                        is_held = clicked_web_page and is_click
+                        if is_held:
+                            # A place that cannot be read stays held.
+                            with suppress(PlaywrightError):
+                                is_held = self.page.on_web_page(
+                                    await self.page.action_hits(fence, action)
+                                )
+                        if is_held:
+                            held_web_click = True
+                            history.append(
+                                f"SKIPPED: {planned} was not done: on a web page, only one click is done before you "
+                                "look again. Look at this screenshot again"
+                            )
+                            results.append(history[-1])
+                            await self.emit(
+                                {
+                                    "type": "action_feedback",
+                                    "action_id": action_id,
+                                    "action": action,
+                                    "status": "skipped",
+                                    "message": history[-1],
+                                }
+                            )
+                            break
                         if recheck and aimed and len(results) > communication_results:
                             # This reply's earlier actions have redrawn the page themselves.
                             shot = await self.screenshot()
@@ -1269,6 +1301,13 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                                     raise PlaywrightError(
                                         "Action interrupted by user input"
                                     )
+                                # Before the click, as its target may be gone after it.
+                                clicked_web_page = clicked_web_page or (
+                                    is_click
+                                    and self.page.on_web_page(
+                                        self.approved_desktop_hits
+                                    )
+                                )
                                 observation = await self.page.act(
                                     fence,
                                     action,

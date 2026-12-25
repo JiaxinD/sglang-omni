@@ -969,6 +969,11 @@ class DesktopPage:
     def is_page(hit: tuple[AX.AXUIElementRef, str]) -> bool:
         return ax.attribute(hit[0], "AXRole") in ax.PAGE_ROLES
 
+    @staticmethod
+    def on_web_page(hits: tuple[tuple[AX.AXUIElementRef, str] | None, ...]) -> bool:
+        """Whether an action lands in the content of a web page, not on the browser around it."""
+        return any(hit and any(ax.web_pages(hit[0])) for hit in hits)
+
     def same_hits(self, target: Target, before: tuple, after: tuple) -> bool:
         """In Chromium, a button and the text in it are the same target. A page and a control in it are not, and
         neither is a risky control, or a button of a checkout page, that the check before did not see.

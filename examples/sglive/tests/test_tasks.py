@@ -155,6 +155,9 @@ class ScriptedMac:
     def buttons_within(self, target, action: dict, hits: tuple, controls) -> list:
         return []
 
+    def on_web_page(self, hits) -> bool:
+        return False
+
     def security_switch(self, target, action, hits, controls, entry) -> None:
         return None
 

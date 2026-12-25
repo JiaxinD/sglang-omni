@@ -70,6 +70,9 @@ class Desktop:
     def buttons_within(self, target, action: dict, hits: tuple, controls) -> list:
         return []
 
+    def on_web_page(self, hits) -> bool:
+        return False
+
     def security_switch(self, target, action, hits, controls, entry) -> None:
         return None
 
@@ -5775,6 +5778,18 @@ def test_a_stop_that_arrives_during_the_last_check_prevents_the_click(
         with pytest.raises(PlaywrightError, match="Action interrupted"):
             asyncio.run(run())
         assert "down" not in log
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Accessibility")
+def test_the_controls_of_a_browser_are_not_on_its_web_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parents = {"text": "button", "button": "page", "page": "window", "tab": "window"}
+    values = {"AXParent": parents.get, "AXRole": {"page": "AXWebArea"}.get}
+    monkeypatch.setattr(ax, "attribute", lambda element, name: values[name](element))
+    for element, expected in {"text": True, "page": True, "tab": False}.items():
+        assert macos.DesktopPage.on_web_page(((element, ""),)) is expected
+    assert not macos.DesktopPage.on_web_page((None,))
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Quartz event injection")
