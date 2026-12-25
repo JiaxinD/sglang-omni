@@ -34,6 +34,12 @@ type pictureCheck struct {
 	moved   bool   // the service was changed while the check ran
 }
 
+// pictureProvider is the service of m without the request settings of the text
+// clean-up, which are not for SGLive.
+func pictureProvider(m settings.TaskModel) settings.Provider {
+	return settings.Provider{ID: m.Provider, Endpoint: m.BaseURL, Model: m.Model}
+}
+
 func pictureModelCode(m settings.TaskModel) string { return m.Provider + " " + m.Model }
 
 func pictureModelLabel(m settings.TaskModel) string {
@@ -95,8 +101,7 @@ func (a *app) checkPictureModel(model settings.TaskModel) {
 	ctx, cancel := context.WithCancel(context.Background())
 	check := &pictureCheck{model: model, running: true, cancel: cancel}
 	a.pictureCheck = check
-	// Note (Jiaxin Deng): without the request settings of the text clean-up, which are not for SGLive.
-	p := settings.Provider{ID: model.Provider, Endpoint: model.BaseURL, Model: model.Model}
+	p := pictureProvider(model)
 	keys, client, logs := a.keys, a.remoteHTTP.Load(), a.logs
 	a.async(func() {
 		defer cancel()
@@ -153,6 +158,8 @@ func buildSGLiveCheckViewState(translator *i18n.Translator, check *pictureCheck)
 		failed.Text = translator.T("No connection to %s, so %s was not checked. Check the network or the server.", service, name)
 	case code == llm.CodeAuth || code == llm.CodeNoKey:
 		failed.Text = translator.T("%s refused the API key. Check it in Settings → Language models.", service)
+	case code == llm.CodeAddress:
+		failed.Text = translator.T("Nothing answers at the address of %s. Check it in Settings → Language models.", service)
 	case code == llm.CodeTimeout:
 		failed.Text = translator.T("%s gave no answer within %d seconds, so it was not chosen.", name, seconds)
 	case code == llm.CodeModelNotFound:

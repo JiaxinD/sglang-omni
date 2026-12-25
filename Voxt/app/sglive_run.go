@@ -1,8 +1,8 @@
 package main
 
 // The bar of the SGLive in this app: opening, closing, its shortcut and what
-// ends it (docs/sglive.md). The process is in sglive_run_gateway.go, and what its
-// microphone hears in sglive_run_speech.go.
+// ends it (docs/sglive.md). The process is in sglive_run_gateway.go, what its
+// microphone hears in sglive_run_speech.go, and the check in sglive_run_check.go.
 
 import (
 	"cmp"
@@ -109,7 +109,7 @@ func (a *app) openSGLive(mic bool) {
 	ctx, stop := context.WithCancel(context.Background())
 	b.with, b.wantMic, b.stop, b.gone = setup, mic, stop, gone
 	a.showSGLive(sgliveView{Phase: sgliveStarting})
-	a.warmSpeech()
+	a.checkSGLiveSpeech(ctx)
 	go func() {
 		defer close(gone)
 		if before != nil {

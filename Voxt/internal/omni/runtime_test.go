@@ -644,6 +644,28 @@ func TestConcurrentStart(t *testing.T) {
 	}
 }
 
+// TestLoad: it returns once the model runs, says why it does not load, and takes
+// another model in its place for no failure.
+func TestLoad(t *testing.T) {
+	f := newFake(t, omnitest.Opts{Load: 100 * time.Millisecond}, nil)
+	fast := f.asr(t, ASRFast)
+	if err := fast.Load(t.Context()); err != nil || !slices.Contains(f.rt.Running(), ASRFast) {
+		t.Fatalf("%v, running %v", err, f.rt.Running())
+	}
+	s, err := f.rt.serverFor(fast.spec, fast.dir, fast.draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.retire("another speech model is in use")
+	if err := fast.Load(t.Context()); err != nil {
+		t.Errorf("another model took its place: %v", err)
+	}
+	broken := newFake(t, omnitest.Opts{Mode: omnitest.ModeFail}, nil)
+	if err := broken.asr(t, ASRFast).Load(t.Context()); err == nil {
+		t.Error("a model that does not load is no error")
+	}
+}
+
 // TestUnload: Unload stops a model's server, after the use in progress;
 // the next use starts it again.
 func TestUnload(t *testing.T) {

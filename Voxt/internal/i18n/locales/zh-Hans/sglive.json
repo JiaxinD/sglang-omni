@@ -11,5 +11,9 @@
   "SGLive could not start. The Logs page has the details.": "SGLive 无法启动，详情见“日志”页。",
   "SGLive did not start, because Voxt does not have the permission “%s”. Allow Voxt in System Settings → Privacy & Security, then try again. If that does not help, quit and reopen Voxt.": "SGLive 没有启动，因为 Voxt 缺少“%s”权限。请在“系统设置 → 隐私与安全性”里允许 Voxt，然后重试。如果还不行，请退出并重新打开 Voxt。",
   "SGLive needs the permission “%s”. Allow Voxt in System Settings → Privacy & Security, and SGLive goes on by itself.": "SGLive 需要“%s”权限。请在“系统设置 → 隐私与安全性”里允许 Voxt，之后 SGLive 会自动继续。",
-  "SGLive needs the permission “%s”.": "SGLive 需要“%s”权限。"
+  "SGLive needs the permission “%s”.": "SGLive 需要“%s”权限。",
+  "%s refused the API key, so SGLive cannot hear you. Check it in Settings → Speech models.": "%s 拒绝了 API Key，SGLive 听不到你说话。请到“设置 → 语音识别模型”中检查。",
+  "%s is not set up correctly, so SGLive cannot hear you. Check its address and model in Settings → Speech models.": "%s 设置有误，SGLive 听不到你说话。请到“设置 → 语音识别模型”中检查地址和模型。",
+  "No connection to %s, so SGLive cannot hear you. Check the network, or its address in Settings → Speech models.": "连不上 %s，SGLive 听不到你说话。请检查网络，或到“设置 → 语音识别模型”中检查地址。",
+  "%s could not be loaded, so SGLive cannot hear you. Check it in Settings → Speech models.": "%s 无法加载，SGLive 听不到你说话。请到“设置 → 语音识别模型”中检查。"
 }

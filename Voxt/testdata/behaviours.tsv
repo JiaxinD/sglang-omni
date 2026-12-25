@@ -289,6 +289,11 @@ The SGLive in Voxt: Esc stops its task also when Voxt swallows it	L	TestSGLiveEs
 The SGLive in Voxt: after a microphone that did not open, the next press asks again	L	TestSGLiveMicDoesNotOpen	A real microphone is not checked
 The SGLive in Voxt: quitting does not wait for a question of the Keychain	L	TestSGLiveQuitsWhileTheKeychainAsks	The real Keychain is not checked
 The SGLive in Voxt: utterances go to the recognizer of Transcribe and leave nothing in the history	L	TestSGLiveHears	Measured by hand with Qwen3-ASR 1.7B
+The SGLive in Voxt: a model that cannot work closes the bar with one sentence, and a failure that may pass does not	L	TestSGLiveModelCannotWork	No real service was asked
+The SGLive in Voxt: a check that ends after the bar closed changes nothing	L	TestSGLiveCheckComesLate	none
+The SGLive in Voxt: an online recognizer that cannot work closes the bar with one sentence	L	TestSGLiveSpeechServiceCannotWork	No real service was asked
+The SGLive in Voxt: a speech model that does not load closes the bar with one sentence	L	TestSGLiveSpeechModelDoesNotLoad	No real model was broken
+The SGLive in Voxt: an utterance that is not recognized gets a notice, once for each open bar	L	TestSGLiveSpeechFailsLater	The Chinese sentence of the bar is checked in examples/sglive
 The SGLive in Voxt: hears nothing while Voxt records the microphone	L	TestSGLiveHeldByADictation	The other recordings use the same microphone and are not checked one by one
 Context for one meeting, written before or after it	L	TestMeetingSendsOwnContext	none
 Context for one meeting, written before or after it	L	TestNextMeetingContextMovesIntoTheMeeting	none

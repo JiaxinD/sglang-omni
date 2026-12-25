@@ -23,6 +23,11 @@ const (
 	termWait = 2 * time.Second
 
 	mostOutput = 2048 // bytes kept of what a gateway writes
+
+	// failedRequest starts a line on standard error that says why a request failed
+	// (LOG_PREFIX of gateway/session/failures.py). Only these go to the log while
+	// SGLive runs: the other lines can hold what the user said.
+	failedRequest = "SGLive could not do a request: "
 )
 
 // startLine is the first line on the gateway's standard input, and the only
@@ -38,14 +43,15 @@ type startLine struct {
 // Run is one run of the gateway. It lives while its input is open, so it also
 // ends when Voxt crashes.
 type Run struct {
-	cmd     *exec.Cmd
-	secrets []string
-	out     lines
-	errs    tail
-	ready   chan int      // gets the port once
-	exited  chan struct{} // closed when it exited (exitErr set)
-	exitErr error
-	gone    chan struct{} // closed after that, once Gateway.Ended returned
+	cmd      *exec.Cmd
+	secrets  []string
+	out      lines
+	errs     tail
+	requests lines         // the errors again, for the lines of failed requests
+	ready    chan int      // gets the port once
+	exited   chan struct{} // closed when it exited (exitErr set)
+	exitErr  error
+	gone     chan struct{} // closed after that, once Gateway.Ended returned
 
 	mu      sync.Mutex // held during a write, so that lines stay whole and in order
 	input   io.WriteCloser
@@ -56,7 +62,12 @@ func (g Gateway) spawn(args []string, start startLine) (*Run, error) {
 	r := &Run{cmd: g.command(context.Background(), args...), secrets: []string{start.Token, start.Key, start.ASRBaseURL},
 		ready: make(chan int, 1), exited: make(chan struct{}), gone: make(chan struct{})}
 	r.out.each = func(line []byte) { r.said(line, g.Mic) }
-	r.cmd.Stdout, r.cmd.Stderr = &r.out, &r.errs
+	r.requests.each = func(line []byte) {
+		if bytes.HasPrefix(line, []byte(failedRequest)) {
+			g.log("warning", r.scrub(string(line)))
+		}
+	}
+	r.cmd.Stdout, r.cmd.Stderr = &r.out, io.MultiWriter(&r.errs, &r.requests)
 	var err error
 	if r.input, err = r.cmd.StdinPipe(); err != nil {
 		return nil, err

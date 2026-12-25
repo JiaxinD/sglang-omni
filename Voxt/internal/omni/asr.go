@@ -3,6 +3,7 @@ package omni
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -145,6 +146,19 @@ func (a *ASR) Spec() Spec { return a.spec.clone() }
 // Warm starts the model's server in the background (a session starting:
 // the model loads while the user speaks).
 func (a *ASR) Warm() { a.rt.Warm(a.spec, a.dir, a.draft) }
+
+// Load is Warm that waits, and says why the model does not load. Another model that
+// took its place meanwhile is no failure.
+func (a *ASR) Load(ctx context.Context) error {
+	s, err := a.rt.serverFor(a.spec, a.dir, a.draft)
+	if err == nil {
+		err = s.load(ctx)
+	}
+	if errors.Is(err, errRetired) {
+		return nil
+	}
+	return err
+}
 
 // Hold keeps this model's server loaded until release (meeting capture).
 func (a *ASR) Hold(ctx context.Context) (func(), error) {
