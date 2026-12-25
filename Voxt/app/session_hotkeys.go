@@ -108,6 +108,12 @@ func (a *app) hotkeyFired(e proto.HotkeyEventParams) {
 	if a.pressDuringSelection(e) { // dictionary_selection.go
 		return
 	}
+	if e.Binding == hotkey.SGLive {
+		if e.Phase == proto.PhaseTrigger {
+			a.sgliveKeyPressed() // sglive_run.go: no session of Voxt's
+		}
+		return
+	}
 	if e.Binding == proto.HotkeyCancel && a.taskInFront() && !a.sess.State.Live() {
 		a.panelFold()
 		return
