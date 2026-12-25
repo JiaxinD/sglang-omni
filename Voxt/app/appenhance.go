@@ -27,7 +27,7 @@ import (
 )
 
 // selfBundleID is VoxtNew's bundle id (mygo.json).
-const selfBundleID = "dev.hehehai.voxtnew"
+const selfBundleID = "dev.hehehai.voxtnew.sglive"
 
 // urlTimeout is how long a session waits for a browser's address.
 const urlTimeout = 800 * time.Millisecond

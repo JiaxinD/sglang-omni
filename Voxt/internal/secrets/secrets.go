@@ -30,7 +30,7 @@ import (
 )
 
 // Service is the Keychain service of Voxt's secrets.
-const Service = "VoxtNew"
+const Service = "Voxt SGLive"
 
 // ErrNoKeychain is returned off macOS, where there is no Keychain to use.
 var ErrNoKeychain = errors.New("no keychain on this system")

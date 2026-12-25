@@ -201,7 +201,10 @@ func main() {
 // lock) and keeps its data, logs and cache in the VoxtNew folders that
 // MyGo named after the app before 2.0.0, where testers' libraries are.
 func nameApp() error {
-	mygo.App.SetName("VoxtNew")
+	if config, err := os.UserConfigDir(); err == nil && os.Getenv("ACTNOW_FAMILY_DIR") == "" {
+		os.Setenv("ACTNOW_FAMILY_DIR", filepath.Join(config, "Voxt SGLive", "ActNow"))
+	}
+	mygo.App.SetName("Voxt SGLive")
 	for _, p := range []mygo.PathName{mygo.PathUserData, mygo.PathLogs, mygo.PathCache} {
 		dir, err := mygo.App.Path(p)
 		if err != nil {

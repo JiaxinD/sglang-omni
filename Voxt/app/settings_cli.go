@@ -30,7 +30,7 @@ func libraryChangePending(path string) bool {
 	if err != nil {
 		return true
 	}
-	home := filepath.Join(root, "VoxtNew")
+	home := filepath.Join(root, "Voxt SGLive")
 	for _, file := range []string{filepath.Join(filepath.Dir(path), datadir.ImportFile), filepath.Join(home, datadir.MoveFile), filepath.Join(home, datadir.ResetFile)} {
 		if _, err := os.Lstat(file); !os.IsNotExist(err) {
 			return true

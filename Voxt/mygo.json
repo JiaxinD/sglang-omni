@@ -1,12 +1,12 @@
 {
-  "name": "Voxt",
-  "identifier": "dev.hehehai.voxtnew",
+  "name": "Voxt SGLive",
+  "identifier": "dev.hehehai.voxtnew.sglive",
   "version": "2.2.0",
   "main": "./app",
   "copyright": "Copyright © 2026 the SGLang-Omni Team. Licensed under the Apache License 2.0.",
   "out": "build",
   "urlSchemes": [
-    "voxtnew"
+    "voxtnew-sglive"
   ],
   "resources": [
     "LICENSE",
