@@ -9,6 +9,5 @@
   "SGLive took too long to start. Try again.": "SGLive 启动时间过长，请重试。",
   "SGLive ended unexpectedly. What it was doing may be half done.": "SGLive 意外退出，它正在做的事可能只完成了一半。",
   "SGLive could not start. The Logs page has the details.": "SGLive 无法启动，详情见“日志”页。",
-  "SGLive did not start, because Voxt does not have these permissions: %s. Allow Voxt for each in System Settings → Privacy & Security, then try again. If that does not help, quit and reopen Voxt.": "SGLive 没有启动，因为 Voxt 缺少以下权限：%s。请在“系统设置 → 隐私与安全性”里逐项允许 Voxt，然后重试。如果还不行，请退出并重新打开 Voxt。",
-  "Input Monitoring": "输入监控"
+  "SGLive did not start, because Voxt does not have these permissions: %s. Allow Voxt for each in System Settings → Privacy & Security, then try again. If that does not help, quit and reopen Voxt.": "SGLive 没有启动，因为 Voxt 缺少以下权限：%s。请在“系统设置 → 隐私与安全性”里逐项允许 Voxt，然后重试。如果还不行，请退出并重新打开 Voxt。"
 }
