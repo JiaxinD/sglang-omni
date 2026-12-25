@@ -97,6 +97,30 @@ func TestGatewayRuns(t *testing.T) {
 	}
 }
 
+// TestGatewayLogsFailedRequests: while it runs, the log gets why a request failed,
+// without a secret, and nothing else that the gateway writes.
+func TestGatewayLogsFailedRequests(t *testing.T) {
+	logged := make(chan string, 8)
+	fake := sglivetest.NewGateway(t, sglivetest.ModeFails)
+	r := startGateway(t, Gateway{Program: fake.Program, Log: func(level, message string) {
+		if level == "warning" {
+			logged <- message
+		}
+	}})
+	select {
+	case message := <-logged:
+		if !strings.HasPrefix(message, failedRequest+"ConnectError") || strings.Contains(message, testModel.Key) || strings.Contains(message, "secret-path") {
+			t.Errorf("logged %q", message)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing in the log")
+	}
+	r.Stop()
+	if len(logged) > 0 {
+		t.Errorf("also logged %q", <-logged)
+	}
+}
+
 // TestGatewayEnds: x is not a failure, and a crash is not x.
 func TestGatewayEnds(t *testing.T) {
 	fake := sglivetest.NewGateway(t, "")

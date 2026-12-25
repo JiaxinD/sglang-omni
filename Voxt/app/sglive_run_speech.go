@@ -55,7 +55,7 @@ func (a *app) hearForSGLive(ctx context.Context, wav []byte, words string) (stri
 		id, _, _, ready := a.sgliveRecognizer()
 		p := pick{id: id, manager: a.mgr}
 		if _, hearing := a.sgliveAgreed(); !ready || a.mgr == nil {
-			p.err = errors.New("no speech model is ready")
+			p.err = session.ErrNoASR
 		} else if !hearing {
 			p.err = errors.New("the user did not allow this speech service to hear SGLive's microphone")
 			a.sgliveChanged()

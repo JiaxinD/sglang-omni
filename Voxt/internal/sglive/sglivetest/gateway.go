@@ -20,6 +20,7 @@ const (
 	ModeSilent = "silent" // it is never ready
 	ModeStuck  = "stuck"  // only SIGKILL ends it
 	ModeDeaf   = "deaf"   // its microphone does not open
+	ModeFails  = "fails"  // its first request fails, and it writes its input on stderr with that
 )
 
 const gatewayEnv = "SGLIVE_FAKE_GATEWAY"
@@ -203,6 +204,9 @@ func gateway(dir string) int {
 	}()
 	if mode != ModeSilent {
 		fmt.Println(`{"event": "ready", "port": 49888}`)
+	}
+	if mode == ModeFails {
+		fmt.Fprintf(os.Stderr, "the user said something\nSGLive could not do a request: ConnectError: %s", line)
 	}
 	mic, held := false, false
 	set := func(on bool) {

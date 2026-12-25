@@ -107,6 +107,15 @@ func (s *server) acquire(ctx context.Context) (*lease, error) {
 	}
 }
 
+// load waits until the process runs, starting one when none runs.
+func (s *server) load(ctx context.Context) error {
+	l, err := s.acquire(ctx)
+	if err == nil {
+		l.release()
+	}
+	return err
+}
+
 // launch starts a process for op's waiters. It is not bound to their
 // contexts: a start nobody waits for any more still ends in a server,
 // which the idle timer stops.
@@ -122,11 +131,13 @@ func (s *server) launch(op *startOp) {
 	s.mu.Lock()
 	s.start, s.spawned = nil, nil
 	switch {
+	case s.retired: // also if err: a start that is retired is killed
+		op.err = &asr.Error{Kind: asr.KindServer, Provider: Provider, Detail: "the speech model was switched", Err: errRetired}
+		if p != nil {
+			go p.stop()
+		}
 	case err != nil:
 		op.err = &asr.Error{Kind: asr.KindServer, Provider: Provider, Detail: "the local speech model did not start: " + err.Error(), Err: err}
-	case s.retired:
-		op.err = &asr.Error{Kind: asr.KindServer, Provider: Provider, Detail: "the speech model was switched", Err: errRetired}
-		go p.stop()
 	default:
 		s.proc, s.loaded = p, p
 		if s.leases == 0 {

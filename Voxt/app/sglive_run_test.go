@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,6 +70,9 @@ type barApp struct {
 	gateway *sglivetest.Gateway
 	helper  *barHelper
 	heard   *fakeTranscriptions
+	speech  *fakeLocal
+	checks  atomic.Int32 // the requests that checked the model
+	answer  atomic.Pointer[func() error]
 }
 
 func newBarApp(t *testing.T, mode string, change ...func(*settings.Settings)) *barApp {
@@ -80,8 +84,14 @@ func newBarApp(t *testing.T, mode string, change ...func(*settings.Settings)) *b
 		return sglive.Gateway{Program: b.gateway.Program, ReadyWait: 5 * time.Second}, true
 	}
 	t.Cleanup(func() { gatewayInApp = found })
+	b.modelAnswers(func() error { return nil })
+	replacePictureTest(t, func(context.Context, settings.Provider, string) providers.TestResult {
+		answer := *b.answer.Load()
+		b.checks.Add(1)
+		return providers.TestResult{Err: answer()}
+	})
 	_, models, heard := fileSetup(t, "open Notes", &fakeChat{})
-	b.heard = heard
+	b.heard, b.speech = heard, models
 	b.sessionApp = newSessionApp(t, "", func(s *settings.Settings) {
 		providers.Put(s, settings.Provider{ID: "custom", Endpoint: "https://models.example/v1", Model: "for-clean-up"})
 		s.Features.SGLive = settings.SGLive{On: true, Shortcut: settings.Hotkey{Keys: "Control+Option+S"}, Model: barModel, ToldModel: barModel}

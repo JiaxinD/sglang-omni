@@ -78,11 +78,12 @@ func (a *app) runGateway(ctx context.Context, start int, gateway sglive.Gateway,
 	if err != nil {
 		return err
 	}
-	ears, err := sglive.Listen(a.hearForSGLive, a.logSGLive)
+	ears, err := sglive.Listen(a.hearOrTell(ctx), a.logSGLive)
 	if err != nil {
 		return err
 	}
 	defer ears.Close()
+	a.checkSGLiveModel(ctx, m, model.Key)
 	process, err := gateway.Start(ctx, model, ears.Address)
 	if err != nil {
 		return err
@@ -120,8 +121,7 @@ func (a *app) sgliveModel(ctx context.Context, m settings.TaskModel) (sglive.Mod
 			return model, ctx.Err()
 		}
 	}
-	// As the picture check: without the request settings of the text clean-up.
-	preset, err := providers.Config(settings.Provider{ID: m.Provider, Endpoint: m.BaseURL, Model: m.Model}).Resolve()
+	preset, err := providers.Config(pictureProvider(m)).Resolve()
 	if err != nil {
 		return model, err
 	}
