@@ -131,11 +131,13 @@ func (s *server) launch(op *startOp) {
 	s.mu.Lock()
 	s.start, s.spawned = nil, nil
 	switch {
+	case s.retired: // also if err: a start that is retired is killed
+		op.err = &asr.Error{Kind: asr.KindServer, Provider: Provider, Detail: "the speech model was switched", Err: errRetired}
+		if p != nil {
+			go p.stop()
+		}
 	case err != nil:
 		op.err = &asr.Error{Kind: asr.KindServer, Provider: Provider, Detail: "the local speech model did not start: " + err.Error(), Err: err}
-	case s.retired:
-		op.err = &asr.Error{Kind: asr.KindServer, Provider: Provider, Detail: "the speech model was switched", Err: errRetired}
-		go p.stop()
 	default:
 		s.proc, s.loaded = p, p
 		if s.leases == 0 {

@@ -6,6 +6,7 @@ import anthropic
 import httpx
 import pytest
 from gateway.desktop.system_prompts import SYSTEM_PROMPT_MESSAGE
+from gateway.executor.checks import Unanswered
 from gateway.session import failures
 from playwright.async_api import Error as PlaywrightError
 
@@ -52,6 +53,7 @@ def refusals(status_code: int) -> list[Exception]:
             "输入监控权限",
         ),
         ([PlaywrightError(SYSTEM_PROMPT_MESSAGE)], "系统对话框"),
+        ([Unanswered("The app did not confirm AXPress")], "可能已经完成"),
         ([ValueError("no such route"), PlaywrightError("No display")], "再试一次"),
     ],
 )
@@ -73,3 +75,15 @@ def test_the_log_line_has_no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
         "SGLive could not do a request: ConnectError: "
         "no route to http://127.0.0.1:50123[hidden]/v1/audio with Bearer [hidden]"
     )
+
+
+@pytest.mark.parametrize("error_type", [ValueError, PlaywrightError])
+def test_the_log_line_does_not_quote_the_user(error_type: type[Exception]) -> None:
+    """The log is for sending to others, and these errors can hold what was said."""
+    with pytest.raises(error_type) as caught:
+        raise error_type("Application not found: 'my secret note to Anna'")
+    line = failures.failure_log_line(caught.value)
+    assert line.startswith(
+        f"{failures.LOG_PREFIX}{error_type.__name__} in test_failures.py:"
+    )
+    assert "Anna" not in line

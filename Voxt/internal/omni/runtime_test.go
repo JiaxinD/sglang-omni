@@ -660,6 +660,17 @@ func TestLoad(t *testing.T) {
 	if err := fast.Load(t.Context()); err != nil {
 		t.Errorf("another model took its place: %v", err)
 	}
+	var starting *fake
+	starting = newFake(t, omnitest.Opts{Load: 100 * time.Millisecond}, func(c *Config) {
+		c.BeforeLoad = func(context.Context, string) {
+			if _, err := starting.rt.serverFor(starting.asr(t, ASRAccurate).spec, starting.model(ASRAccurate), ""); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err := starting.asr(t, ASRFast).Load(t.Context()); err != nil {
+		t.Errorf("another model took its place during the start: %v", err)
+	}
 	broken := newFake(t, omnitest.Opts{Mode: omnitest.ModeFail}, nil)
 	if err := broken.asr(t, ASRFast).Load(t.Context()); err == nil {
 		t.Error("a model that does not load is no error")

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+import traceback
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import anthropic
 import httpx
+from gateway.executor.checks import Unanswered
 from gateway.session.options import ASR_URL
 from playwright.async_api import Error as PlaywrightError
 
@@ -49,6 +52,8 @@ def failure_sentence(error: Exception, is_recognizing: bool) -> str:
         return "模型没有及时回答，请稍后再试，或检查网络。"
     elif isinstance(error, (httpx.HTTPError, anthropic.APIError)):
         return "连不上模型，请检查网络，或到 Voxt 的“设置 → SGLive”检查。"
+    elif isinstance(error, Unanswered):
+        return "App 没有及时回应，可能已经完成，请先看一下屏幕，再决定是否重试。"
     elif UNKNOWN_KEY.search(str(error)):
         return "SGLive 不认识这个按键，请换一种说法。"
     elif LOST_PERMISSION.search(str(error)):
@@ -60,8 +65,13 @@ def failure_sentence(error: Exception, is_recognizing: bool) -> str:
 
 
 def failure_log_line(error: Exception) -> str:
-    """The raw error in one line, without the key and the secret path of the speech address."""
-    text = " ".join(f"{type(error).__name__}: {error}".split())
+    """Why a request failed in one line, without the key, the secret path of the speech address and the user's words."""
+    if isinstance(error, (httpx.HTTPError, anthropic.APIError)):
+        text = " ".join(f"{type(error).__name__}: {error}".split())
+    else:
+        # Note (Jiaxin Deng): the text of these errors can quote the request, the model's reply or the screen.
+        place = traceback.extract_tb(error.__traceback__)[-1]
+        text = f"{type(error).__name__} in {Path(place.filename).name}:{place.lineno}"
     for secret in (
         os.environ.get("EXECUTOR_API_KEY", "").strip(),
         urlsplit(ASR_URL).path.removesuffix("/v1"),

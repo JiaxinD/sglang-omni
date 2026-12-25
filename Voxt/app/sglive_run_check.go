@@ -14,7 +14,6 @@ import (
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/llm"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/local"
-	"github.com/sgl-project/sglang-omni/Voxt/internal/models"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/providers"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/session"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
@@ -23,9 +22,7 @@ import (
 // checkSGLiveModel sends the test picture of the settings to m, once for each open.
 // The start does not wait for it. ctx is the one of the bar's run.
 func (a *app) checkSGLiveModel(ctx context.Context, m settings.TaskModel, key string) {
-	// The gateway reaches the model without the proxy that is set in Voxt.
-	client := unboundedHeaders(models.NewHTTPClient(models.ProxyFor("", nil, systemProxy)))
-	p, test := pictureProvider(m), runPictureTest
+	p, client, test := pictureProvider(m), pictureClient(), runPictureTest
 	go func() {
 		result := test(ctx, p, key, client)
 		if ctx.Err() != nil {

@@ -56,9 +56,9 @@ func TestSGLiveModelCannotWork(t *testing.T) {
 		action string // "": the bar stays
 		words  []string
 	}{
-		"no connection": {&llm.Error{Code: llm.CodeNetwork, Err: errRefused}, actionSGLive, []string{"No connection to", "sees-well"}},
+		"no connection": {&llm.Error{Code: llm.CodeNetwork, Err: errRefused}, actionSGLive, []string{"No connection to", "SGLive cannot use sees-well", "Settings → SGLive"}},
 		"key refused":   {&llm.Error{Code: llm.CodeAuth}, actionLanguage, []string{"refused the API key", "Settings → Language models"}},
-		"no such model": {&llm.Error{Code: llm.CodeModelNotFound}, actionSGLive, []string{"does not have sees-well"}},
+		"no such model": {&llm.Error{Code: llm.CodeModelNotFound}, actionSGLive, []string{"does not have sees-well", "Settings → SGLive"}},
 		"wrong address": {&llm.Error{Code: llm.CodeAddress}, actionLanguage, []string{"Nothing answers at the address", "Settings → Language models"}},
 		"broken off":    {&llm.Error{Code: llm.CodeNetwork}, "", nil},
 		"slow":          {&llm.Error{Code: llm.CodeTimeout}, "", nil},

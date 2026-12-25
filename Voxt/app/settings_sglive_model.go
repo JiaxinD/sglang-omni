@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"math"
+	"net/http"
 	"slices"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/llm"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/local"
+	"github.com/sgl-project/sglang-omni/Voxt/internal/models"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/providers"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 )
@@ -38,6 +40,11 @@ type pictureCheck struct {
 // clean-up, which are not for SGLive.
 func pictureProvider(m settings.TaskModel) settings.Provider {
 	return settings.Provider{ID: m.Provider, Endpoint: m.BaseURL, Model: m.Model}
+}
+
+// pictureClient reaches a model as SGLive does: without the proxy that is set in Voxt.
+func pictureClient() *http.Client {
+	return unboundedHeaders(models.NewHTTPClient(models.ProxyFor("", nil, systemProxy)))
 }
 
 func pictureModelCode(m settings.TaskModel) string { return m.Provider + " " + m.Model }
@@ -102,7 +109,7 @@ func (a *app) checkPictureModel(model settings.TaskModel) {
 	check := &pictureCheck{model: model, running: true, cancel: cancel}
 	a.pictureCheck = check
 	p := pictureProvider(model)
-	keys, client, logs := a.keys, a.remoteHTTP.Load(), a.logs
+	keys, client, logs := a.keys, pictureClient(), a.logs
 	a.async(func() {
 		defer cancel()
 		key, err := keys.Get(providers.Account(local.LLM, p.ID))
@@ -155,7 +162,7 @@ func buildSGLiveCheckViewState(translator *i18n.Translator, check *pictureCheck)
 	case code == llm.CodeNoImages:
 		failed.Text = translator.T("%s cannot see pictures. Choose another model.", name)
 	case code == llm.CodeNetwork:
-		failed.Text = translator.T("No connection to %s, so %s was not checked. Check the network or the server.", service, name)
+		failed.Text = translator.T("No connection to %s, so SGLive cannot use %s. Check the network or the server, or choose another model in Settings → SGLive.", service, name)
 	case code == llm.CodeAuth || code == llm.CodeNoKey:
 		failed.Text = translator.T("%s refused the API key. Check it in Settings → Language models.", service)
 	case code == llm.CodeAddress:
@@ -163,7 +170,7 @@ func buildSGLiveCheckViewState(translator *i18n.Translator, check *pictureCheck)
 	case code == llm.CodeTimeout:
 		failed.Text = translator.T("%s gave no answer within %d seconds, so it was not chosen.", name, seconds)
 	case code == llm.CodeModelNotFound:
-		failed.Text = translator.T("%s does not have %s. Choose another model.", service, name)
+		failed.Text = translator.T("%s does not have %s. Choose another model in Settings → SGLive.", service, name)
 	case code == llm.CodeEmpty:
 		failed.Text = translator.T("%s gave an empty answer, so it was not chosen.", name)
 	case code == "": // no request went out
