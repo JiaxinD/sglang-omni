@@ -135,9 +135,9 @@ func (b *barApp) run(n int) sglivetest.Run {
 	return b.gateway.Runs(b.t)[n-1]
 }
 
-// TestSGLiveShortcut: the first press opens the bar with the microphone on, the
+// TestSGLiveBarShortcut: the first press opens the bar with the microphone on, the
 // next ones turn it off and on, also after a click on the bar's icon.
-func TestSGLiveShortcut(t *testing.T) {
+func TestSGLiveBarShortcut(t *testing.T) {
 	b := newBarApp(t, "")
 	b.press()
 	if b.sgliveNow().Phase != sgliveStarting {
@@ -203,6 +203,35 @@ func TestSGLiveMicStaysOff(t *testing.T) {
 	b.quit()
 	if said := b.gateway.Said(t); !slices.Equal(said, []string{`{"mic":true}`}) {
 		t.Errorf("said %q", said)
+	}
+}
+
+// TestSGLiveInTheMenuBar: it opens the bar with the microphone off, and closes it.
+func TestSGLiveInTheMenuBar(t *testing.T) {
+	b := newBarApp(t, "")
+	click := func(label string) {
+		t.Helper()
+		for _, item := range b.trayItems() {
+			if item.Label == label {
+				item.Click(item, nil)
+				return
+			}
+		}
+		t.Fatalf("no %q in the menu", label)
+	}
+	click("Open SGLive")
+	b.phase(sgliveOpen)
+	click("Close SGLive")
+	b.phase(sgliveClosed)
+	b.quit()
+	if said := b.gateway.Said(t); len(said) > 0 {
+		t.Errorf("said %q", said)
+	}
+	b.updateSettings(func(s *settings.Settings) { s.Features.SGLive.On = false })
+	for _, item := range b.trayItems() {
+		if strings.Contains(item.Label, "SGLive") {
+			t.Errorf("%q while SGLive is off", item.Label)
+		}
 	}
 }
 

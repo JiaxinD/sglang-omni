@@ -115,7 +115,7 @@ func (a *app) noticeAction(action string) {
 		a.openMeetingDetail(entry)
 	case actionSGLive:
 		a.showMainWindow()
-		a.navigate(sgliveSettingsPath)
+		a.navigate(sgliveSetupPath)
 	case actionSGLiveAgain:
 		a.openSGLive(false)
 	case actionUsage:

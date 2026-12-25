@@ -17,7 +17,7 @@ import (
 	"github.com/sgl-project/sglang-omni/Voxt/internal/sglive"
 )
 
-const sgliveSettingsPath = "/settings/sglive"
+const sgliveSetupPath = "/settings/sglive"
 
 // sgliveBar is the bar's state. Main thread only, except holds and follow.
 type sgliveBar struct {
