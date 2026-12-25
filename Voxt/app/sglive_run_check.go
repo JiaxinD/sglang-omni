@@ -2,7 +2,8 @@ package main
 
 // While the bar opens, one small request to its model and one to its recognizer
 // show whether they work (docs/sglive.md). A failure that stays closes the bar with
-// one sentence. One that may pass is left to the user's first request.
+// one sentence. One that may pass is left to the user's first request, and a slow
+// answer only gets a notice.
 
 import (
 	"context"
@@ -32,6 +33,8 @@ func (a *app) checkSGLiveModel(ctx context.Context, m settings.TaskModel, key st
 		if action := sgliveModelAction(result.Err); action != "" {
 			said := buildSGLiveCheckViewState(i18n.CurrentTranslator(), &pictureCheck{model: m, result: result})
 			a.post(func() { a.sgliveCannotWork(ctx, said.Text, action) })
+		} else if slow(result.Err) {
+			a.post(func() { a.sgliveSlow(ctx, pictureModelLabel(m), actionSGLive) })
 		}
 	}()
 }
@@ -56,6 +59,12 @@ func sgliveModelAction(err error) string {
 func notConnected(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && (op.Op == "dial" || op.Op == "proxyconnect") && !op.Timeout()
+}
+
+// slow reports that a service gave no answer in time. It may work at the first request.
+func slow(err error) bool {
+	var timed net.Error // context.DeadlineExceeded is one too
+	return llm.Code(err) == llm.CodeTimeout || errors.As(err, &timed) && timed.Timeout()
 }
 
 // checkSGLiveSpeech checks the recognizer: a service with the connection test of
@@ -102,6 +111,9 @@ func (a *app) speechServiceProblem(ctx context.Context, p settings.Provider, tes
 	case kind == asr.KindNetwork && notConnected(result.Err):
 		return i18n.T("No connection to %s, so SGLive cannot hear you. Check the network, or its address in Settings → Speech models.", name)
 	}
+	if slow(result.Err) {
+		a.post(func() { a.sgliveSlow(ctx, name, actionModels) })
+	}
 	return ""
 }
 
@@ -122,6 +134,14 @@ func (a *app) sgliveCannotWork(ctx context.Context, problem, action string) {
 	if ctx.Err() == nil {
 		a.closeSGLive()
 		a.sgliveStopped(&sgliveTrouble{text: problem, action: action, failed: true})
+	}
+}
+
+// sgliveSlow says so and leaves the bar of ctx open.
+func (a *app) sgliveSlow(ctx context.Context, name, action string) {
+	if ctx.Err() == nil {
+		text := i18n.T("%s has not answered yet. You can use SGLive, but the first answer may take long.", name)
+		a.showNotice(sessionNotice{text: text, action: action, warn: true, hold: 2 * noticeTime})
 	}
 }
 

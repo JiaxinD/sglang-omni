@@ -18,7 +18,10 @@ import (
 	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 )
 
-var errRefused = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+var (
+	errRefused = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	errNoRoute = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ETIMEDOUT}
+)
 
 // modelAnswers is what the checks of the model come to from now on.
 func (b *barApp) modelAnswers(answer func() error) { b.answer.Store(&answer) }
@@ -36,6 +39,19 @@ func (b *barApp) closedWith(action string, words ...string) {
 		if !strings.Contains(n.text, word) {
 			b.t.Errorf("%q does not say %q", n.text, word)
 		}
+	}
+}
+
+// onlyTold wants a notice with these words, or none without words.
+func (b *barApp) onlyTold(action string, words ...string) {
+	b.t.Helper()
+	n := b.notice
+	if len(words) == 0 {
+		if n != nil {
+			b.t.Errorf("notice %+v", n)
+		}
+	} else if n == nil || !n.warn || n.action != action || !strings.Contains(n.text, words[0]) {
+		b.t.Errorf("notice %+v does not say %q", n, words[0])
 	}
 }
 
@@ -61,7 +77,8 @@ func TestSGLiveModelCannotWork(t *testing.T) {
 		"no such model": {&llm.Error{Code: llm.CodeModelNotFound}, actionSGLive, []string{"does not have sees-well", "Settings → SGLive"}},
 		"wrong address": {&llm.Error{Code: llm.CodeAddress}, actionLanguage, []string{"Nothing answers at the address", "Settings → Language models"}},
 		"broken off":    {&llm.Error{Code: llm.CodeNetwork}, "", nil},
-		"slow":          {&llm.Error{Code: llm.CodeTimeout}, "", nil},
+		"slow":          {&llm.Error{Code: llm.CodeTimeout}, "", []string{"sees-well has not answered yet"}},
+		"no route":      {&llm.Error{Code: llm.CodeNetwork, Err: errNoRoute}, "", []string{"sees-well has not answered yet"}},
 		"rate limited":  {&llm.Error{Code: llm.CodeRateLimited}, "", nil},
 		"overloaded":    {&llm.Error{Code: llm.CodeOverloaded}, "", nil},
 		"server error":  {&llm.Error{Code: llm.CodeServer}, "", nil},
@@ -74,9 +91,10 @@ func TestSGLiveModelCannotWork(t *testing.T) {
 			if tc.action == "" {
 				b.phase(sgliveOpen)
 				b.checked("picture test")
-				if b.sgliveNow().Phase != sgliveOpen || b.notice != nil || b.checks.Load() != 1 {
-					t.Errorf("%+v, notice %+v, %d checks", b.sgliveNow(), b.notice, b.checks.Load())
+				if b.sgliveNow().Phase != sgliveOpen || b.checks.Load() != 1 {
+					t.Errorf("%+v, %d checks", b.sgliveNow(), b.checks.Load())
 				}
+				b.onlyTold(actionSGLive, tc.words...)
 				return
 			}
 			b.closedWith(tc.action, tc.words...)
@@ -185,8 +203,13 @@ func TestSGLiveSpeechServiceCannotWork(t *testing.T) {
 			}
 			b.phase(sgliveOpen)
 			b.checked("connection test of remote speech service")
-			if b.sgliveNow().Phase != sgliveOpen || b.notice != nil {
-				t.Errorf("%+v, notice %+v", b.sgliveNow(), b.notice)
+			if b.sgliveNow().Phase != sgliveOpen {
+				t.Errorf("%+v", b.sgliveNow())
+			}
+			if name == "slow" {
+				b.onlyTold(actionModels, "has not answered yet")
+			} else {
+				b.onlyTold(actionModels)
 			}
 		})
 	}
