@@ -1,0 +1,130 @@
+--- a/examples/sglive/gateway/desktop/accessibility.py
++++ b/examples/sglive/gateway/desktop/accessibility.py
+@@ -239,16 +239,21 @@
+     return bool(stack)
+ 
+ 
+-def page_urls(element: AXUIElementRef) -> Iterator[str]:
+-    """The addresses of the page an element is in and of the pages around it; none for the browser's own controls."""
++def web_pages(element: AXUIElementRef) -> Iterator[AXUIElementRef]:
++    """The page an element is in and the pages around it; none for the browser's own controls."""
+     for _ in range(MAX_VISITS):
+         if attribute(element, "AXRole") == "AXWebArea":
+-            url = attribute(element, "AXURL")
+-            if url is not None:
+-                yield str(url)
++            yield element
+         element = attribute(element, "AXParent")
+         if element is None:
+             break
++
++
++def page_urls(element: AXUIElementRef) -> Iterator[str]:
++    for page in web_pages(element):
++        url = attribute(page, "AXURL")
++        if url is not None:
++            yield str(url)
+ 
+ 
+ def bounds(element: AXUIElementRef) -> Rectangle | None:
+--- a/examples/sglive/gateway/desktop/macos.py
++++ b/examples/sglive/gateway/desktop/macos.py
+@@ -968,6 +968,11 @@
+     @staticmethod
+     def is_page(hit: tuple[AX.AXUIElementRef, str]) -> bool:
+         return ax.attribute(hit[0], "AXRole") in ax.PAGE_ROLES
++
++    @staticmethod
++    def on_web_page(hits: tuple[tuple[AX.AXUIElementRef, str] | None, ...]) -> bool:
++        """Whether an action lands in the content of a web page, not on the browser around it."""
++        return any(hit and any(ax.web_pages(hit[0])) for hit in hits)
+ 
+     def same_hits(self, target: Target, before: tuple, after: tuple) -> bool:
+         """In Chromium, a button and the text in it are the same target. A page and a control in it are not, and
+--- a/examples/sglive/gateway/executor/executor.py
++++ b/examples/sglive/gateway/executor/executor.py
+@@ -9,7 +9,7 @@
+ import logging
+ import os
+ import time
+-from contextlib import AsyncExitStack, aclosing, nullcontext
++from contextlib import AsyncExitStack, aclosing, nullcontext, suppress
+ from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import Awaitable, Callable, Protocol
+@@ -317,6 +317,7 @@
+         ):
+             needs_settle = False
+             skipped_step, skips = None, 0
++            held_web_click = False
+             lost_replies = 0
+             for step in range(MAX_STEPS):
+                 if step and self.may_act.is_set():
+@@ -607,7 +608,10 @@
+                 ]
+                 recent_screen_actions = repeats[-3:]
+                 only_small = (
+-                    len(repeats) == SMALL_CHANGE_REPEATS
++                    # Note (Jiaxin Deng): of several clicks in a reply only the last gets a note, so they never fill this
++                    # guard. Cut to one click a reply, a counter on a web page ended as stuck after ten.
++                    not held_web_click
++                    and len(repeats) == SMALL_CHANGE_REPEATS
+                     and len({history_parts(line)[0] for line in repeats}) == 1
+                     and all(
+                         history_parts(line)[1].startswith(
+@@ -724,6 +728,7 @@
+                 typed_text, unfinished = "", False
+                 batch: list[tuple[int, int]] = []
+                 communication_results = 0
++                clicked_web_page = False
+                 last_screen_result = ""
+                 pending_question = None
+                 self.usage = {}
+@@ -1126,6 +1131,33 @@
+                             ) or presses_focused(action)
+                             recheck = not DESKTOP and (aimed or typed)
+                         fresh_look = skipped_step == step - 1
++                        is_click = action["action"] in ("click", "double_click")
++                        # Note (Jiaxin Deng): while a page hangs from the first click, Chromium still describes the old
++                        # page, and the second one landed on the Delete of the next page without a question.
++                        is_held = clicked_web_page and is_click
++                        if is_held:
++                            # A place that cannot be read stays held.
++                            with suppress(PlaywrightError):
++                                is_held = self.page.on_web_page(
++                                    await self.page.action_hits(fence, action)
++                                )
++                        if is_held:
++                            held_web_click = True
++                            history.append(
++                                f"SKIPPED: {planned} was not done: on a web page, only one click is done before you "
++                                "look again. Look at this screenshot again"
++                            )
++                            results.append(history[-1])
++                            await self.emit(
++                                {
++                                    "type": "action_feedback",
++                                    "action_id": action_id,
++                                    "action": action,
++                                    "status": "skipped",
++                                    "message": history[-1],
++                                }
++                            )
++                            break
+                         if recheck and aimed and len(results) > communication_results:
+                             # This reply's earlier actions have redrawn the page themselves.
+                             shot = await self.screenshot()
+@@ -1269,6 +1301,13 @@
+                                     raise PlaywrightError(
+                                         "Action interrupted by user input"
+                                     )
++                                # Before the click, as its target may be gone after it.
++                                clicked_web_page = clicked_web_page or (
++                                    is_click
++                                    and self.page.on_web_page(
++                                        self.approved_desktop_hits
++                                    )
++                                )
+                                 observation = await self.page.act(
+                                     fence,
+                                     action,
