@@ -237,3 +237,38 @@ def test_shares_add_up_and_the_inner_span_counts() -> None:
     spans = [(0, 10, "model"), (2, 4, "dispatch"), (3, 4, "fixed_wait")]
     spent = exclusive(spans, 0, 12)
     assert spent == {"model": 8000, "dispatch": 1000, "fixed_wait": 1000, "other": 2000}
+
+
+def test_the_time_of_a_click_is_not_the_models(writer: timing.Writer) -> None:
+    @timing.timed_reply
+    async def reply():
+        await asyncio.sleep(0.05)
+        yield "click 1 2 Refresh\n"
+        await asyncio.sleep(0.05)
+        yield "wait\n"
+
+    async def run() -> None:
+        async for _ in reply():
+            started = time.perf_counter()
+            await asyncio.sleep(0.3)
+            timing.mark("dispatch", started)
+
+    timing.PLACE.set(timing.Place(1))
+    started = time.perf_counter()
+    timing.begin_step(0)
+    asyncio.run(run())
+    timing.mark("task_end", started)
+    drain(writer)
+    found = rows(writer.path.parent)
+    waited = sum(row["ms"] for row in found if row["name"] == "model")
+    assert 90 <= waited < 250
+    [spent] = by_task(found).values()
+    assert spent["model"] < 250 and spent["dispatch"] >= 550
+
+
+def test_only_the_first_action_of_a_step_is_the_first() -> None:
+    timing.begin_step(0)
+    assert timing.begin_action(1, "click")
+    assert not timing.begin_action(2, "wait")
+    timing.begin_step(1)
+    assert timing.begin_action(3, "click")

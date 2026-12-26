@@ -26,6 +26,8 @@ T = TypeVar("T")
 # Two files of this size at most: timing.jsonl and the one before it.
 MAX_BYTES = 5_000_000
 MAX_WAITING = 10_000
+# A reader that takes longer than this to ask for the next text is doing something else, such as a click.
+PAUSE_S = 0.001
 # Only these can reach the file, so no caller can write a word, an address or a name of an app.
 NAMES = frozenset(
     "task_begin vad_early asr route commit_wait step settle foreground page_ready screenshot elements "
@@ -108,8 +110,11 @@ def begin_step(step: int) -> None:
     mark("step")
 
 
-def begin_action(number: int, kind: str) -> None:
-    PLACE.set(PLACE.get()._replace(action=number, kind=kind))
+def begin_action(number: int, kind: str) -> bool:
+    """Whether it is the first action of its step."""
+    place = PLACE.get()
+    PLACE.set(place._replace(action=number, kind=kind))
+    return place.action is None
 
 
 def mark(
@@ -187,27 +192,38 @@ def timed(
 def timed_reply(
     function: Callable[P, AsyncIterator[str]],
 ) -> Callable[P, AsyncIterator[str]]:
-    """Marks the first text of a streamed reply and its end; a reply that is read only in part has ended well."""
+    """Marks the first text of a streamed reply and each stretch of waiting for more; a reply that is read only in part has ended well."""
 
     @functools.wraps(function)
     async def stream(*args: P.args, **kwargs: P.kwargs) -> AsyncIterator[str]:
         started, characters, ok = time.perf_counter(), 0, True
+        is_first, arrived = True, None
         try:
             async with aclosing(function(*args, **kwargs)) as reply:
                 async for text in reply:
-                    if text and not characters:
+                    if text and is_first:
                         mark("first_token", started)
+                        is_first = False
                     else:
                         pass
                     characters += len(text)
+                    arrived = time.perf_counter()
                     yield text
+                    asked = time.perf_counter()
+                    if asked - arrived > PAUSE_S:
+                        # Note (Jiaxin Deng): lines run while the reply is read, so the clicks used to count as the model's time.
+                        mark("model", started, at=arrived, characters=characters)
+                        started, characters = asked, 0
+                    else:
+                        pass
+                    arrived = None
         except GeneratorExit:
             raise
         except BaseException:
             ok = False
             raise
         finally:
-            mark("model", started, ok=ok, characters=characters)
+            mark("model", started, at=arrived, ok=ok, characters=characters)
 
     return stream
 

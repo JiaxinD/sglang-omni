@@ -1328,10 +1328,12 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                             )
                         await accept()
                         action_id += 1
-                        timing.begin_action(action_id, action["action"])
-                        timing.mark(
-                            "first_action", started, at=started + model_ms / 1000
-                        )
+                        if timing.begin_action(action_id, action["action"]):
+                            timing.mark(
+                                "first_action", started, at=started + model_ms / 1000
+                            )
+                        else:
+                            pass
                         pixel = self.pixel(action) if "x" in action else None
                         if pixel is None or not all(
                             0 <= action[axis] <= 1000 for axis in ("x", "y")

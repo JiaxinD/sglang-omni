@@ -101,6 +101,14 @@ def report(rows: list[Row], slowest: int = 5) -> str:
         else:
             pass
     durations["step"] = steps(rows)
+    # A reply has one mark for each stretch of waiting between its actions.
+    replies: dict[tuple[object, object], float] = defaultdict(float)
+    for row in rows:
+        if row["name"] == "model":
+            replies[row.get("task"), row.get("step")] += row["ms"]
+        else:
+            pass
+    durations["model"] = list(replies.values())
     tasks = by_task(rows)
     total = sum(sum(spent.values()) for spent in tasks.values())
     shares: dict[str, float] = defaultdict(float)
