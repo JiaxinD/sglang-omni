@@ -145,6 +145,10 @@ SAYS_SENT = re.compile(
     r"\b(?:sent|submitted|replied)\b|已经?(?:发送|发出|回复|提交|發送|回覆)|(?:发送|發送|提交)(?:了|成功)",
     re.I,
 )
+SAYS_NOT_SENT = re.compile(
+    r"(?:\b(?:not|never)|n['’]t)\s+(?:\w+\s+){0,2}(?:sent|submitted|replied)\b|[没沒未]\S{0,3}(?:发|發|回复|回覆|提交)\S{0,3}",
+    re.I,
+)
 # The screenshot cannot show that a page is the one before, or that it was loaded again, and the model pressed the key once more.
 PAGE_STEP_NOTES = {
     "go_back": "   (the browser went back one page)",
@@ -1282,7 +1286,9 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                         if (
                             action["action"] == "done"
                             and not questioned_sent
-                            and SAYS_SENT.search(action.get("answer") or guessed)
+                            and SAYS_SENT.search(
+                                SAYS_NOT_SENT.sub("", action.get("answer") or guessed)
+                            )
                             and typed
                             and typed[0]["action"] in ("type", "append")
                             and not typed[0]["text"].endswith("\n")

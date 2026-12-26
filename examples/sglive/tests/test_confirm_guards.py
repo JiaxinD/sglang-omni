@@ -344,6 +344,21 @@ def test_a_subject_or_a_draft_is_no_send(name: str) -> None:
         ),
         (["click 500 50 Reply\ntype hello\n", "done 已发送"], None, True),
         (["click 500 50 Reply\ntype hello\n", "done Typed."], "Typed.", False),
+        (
+            ["click 500 50 Reply\ntype hello\n", "done It has not been sent."],
+            "It has not been sent.",
+            False,
+        ),
+        (
+            ["click 500 50 Reply\ntype hello\n", "done The reply isn't sent yet."],
+            "The reply isn't sent yet.",
+            False,
+        ),
+        (
+            ["click 500 50 Reply\ntype hello\n", "done 草稿已写好，没有发送成功。"],
+            "草稿已写好，没有发送成功。",
+            False,
+        ),
         (["done The invoice was sent."], "The invoice was sent.", False),
     ],
 )
