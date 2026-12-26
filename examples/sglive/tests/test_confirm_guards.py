@@ -9,12 +9,14 @@ import pytest
 from gateway.executor import browser as executor_browser
 from gateway.executor import options
 from gateway.executor.actions import (
+    SENDS,
     is_checkout,
     is_command,
     is_risky_key,
     parse_action,
     presses_enter,
     presses_focused,
+    risky_control,
 )
 from gateway.executor.executor import Executor
 from gateway.executor.tabs import Tabs
@@ -276,6 +278,92 @@ def test_send_then_bare_done_keeps_the_answer(monkeypatch: pytest.MonkeyPatch) -
         assert await runner.run("send it") == "the mail is sent"
 
     run_on_page('<button style="position:fixed;inset:0">Send</button>', check)
+
+
+@pytest.mark.parametrize(
+    "label", ["Send", "Send (⌘Enter)", "Send reply", "Submit review", "发送邮件"]
+)
+def test_a_send_that_was_not_asked_about_is_noted(
+    monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
+    texts: list[str] = []
+    replies = [f"click 500 500 {label}\n", "done"]
+
+    async def deltas(self, client, image: str, text: str):
+        texts.append(text)
+        yield replies.pop(0)
+
+    monkeypatch.setattr(Executor, "deltas", deltas)
+    monkeypatch.setattr(executor_browser, "SETTLE_S", 0)
+
+    async def check(page) -> None:
+        confirm = AsyncMock(return_value=False)
+        runner = Executor("", "local", Tabs([page]), no_events, confirm)
+        runner.may_act.set()
+        await runner.run("send it")
+        confirm.assert_not_awaited()
+        assert "cannot be undone" in texts[1]
+
+    run_on_page(
+        f'<button aria-label="{label}" style="position:fixed;inset:0">{label}</button>',
+        check,
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Send me the file",
+        "Reply",
+        "Remove send button",
+        "Sender",
+        "发送记录",
+        "Submissions",
+    ],
+)
+def test_a_subject_or_a_draft_is_no_send(name: str) -> None:
+    assert not SENDS.fullmatch(name)
+
+
+@pytest.mark.parametrize(
+    "replies, answer, held",
+    [
+        (
+            ["click 500 50 Reply\ntype hello\n", "done It has been sent."],
+            None,
+            True,
+        ),
+        (["click 500 50 Reply\ntype hello\n", "done 已发送"], None, True),
+        (["click 500 50 Reply\ntype hello\n", "done Typed."], "Typed.", False),
+        (["done The invoice was sent."], "The invoice was sent.", False),
+    ],
+)
+def test_typing_is_not_reported_as_sent(
+    monkeypatch: pytest.MonkeyPatch, replies: list[str], answer: str | None, held: bool
+) -> None:
+    texts: list[str] = []
+    replies = replies + ["click 500 500 Send\n", "done Sent."] * held
+
+    async def deltas(self, client, image: str, text: str):
+        texts.append(text)
+        yield replies.pop(0)
+
+    monkeypatch.setattr(Executor, "deltas", deltas)
+    monkeypatch.setattr(executor_browser, "SETTLE_S", 0)
+
+    async def check(page) -> None:
+        runner = Executor("", "local", Tabs([page]), no_events, AsyncMock())
+        runner.may_act.set()
+        assert await runner.run("reply hello") == (answer or "Sent.")
+        assert any("NOT SENT YET" in text for text in texts) is held
+        assert await page.title() == ("sent" if held else "")
+
+    run_on_page(
+        '<input style="position:fixed;top:0;left:0;width:100%;height:20%">'
+        '<button style="position:fixed;top:30%;left:0;width:100%;height:60%" '
+        "onclick=\"document.title='sent'\">Send</button>",
+        check,
+    )
 
 
 def test_send_that_changed_nothing_is_not_marked_sent(
@@ -1377,6 +1465,19 @@ def test_no_question_opens_while_the_user_speaks() -> None:
 @pytest.mark.parametrize(
     "name",
     [
+        "永久删除交易记录",
+        "永久删除付款记录",
+        "立即付款并查看交易记录",
+        "确认付款通知，立即支付 ¥500",
+    ],
+)
+def test_the_name_of_a_record_does_not_hide_a_payment_or_deletion(name: str) -> None:
+    assert risky_control(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
         "Payment history",
         "Sender profile",
         "Submitter",
@@ -1385,6 +1486,7 @@ def test_no_question_opens_while_the_user_speaks() -> None:
         "Send settings",
         "交易记录",
         "付款记录",
+        "付款通知：12 月账单",
         "Transfer ownership",
         "Publish",
     ],

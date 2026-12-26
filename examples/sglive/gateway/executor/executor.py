@@ -8,6 +8,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import time
 from contextlib import AsyncExitStack, aclosing, nullcontext
 from dataclasses import dataclass, field
@@ -19,7 +20,13 @@ import anthropic
 import httpx
 from gateway.config import settings
 from gateway.executor import browser
-from gateway.executor.actions import AIMED, ENDS_STEP, presses_focused, same_action
+from gateway.executor.actions import (
+    AIMED,
+    ENDS_STEP,
+    SENDS,
+    presses_focused,
+    same_action,
+)
 from gateway.executor.browser import (
     BrowserActions,
     TextTooLong,
@@ -134,6 +141,10 @@ class ScreenPrefill(FramePrefill):
 
 
 SENT_NOTE = "   (it happened and cannot be undone)"
+SAYS_SENT = re.compile(
+    r"\b(?:sent|submitted|replied)\b|已经?(?:发送|发出|回复|提交|發送|回覆)|(?:发送|發送|提交)(?:了|成功)",
+    re.I,
+)
 # The screenshot cannot show that a page is the one before, or that it was loaded again, and the model pressed the key once more.
 PAGE_STEP_NOTES = {
     "go_back": "   (the browser went back one page)",
@@ -299,7 +310,10 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
         self, action: dict, number: int | None, look: ClientLook
     ) -> tuple[str, str]:
         output = await self.page.click(action, number, look)
-        if output.get("confirmed") is True and output.get("result") == "done":
+        if output.get("result") == "done" and (
+            output.get("confirmed") is True
+            or SENDS.fullmatch(action.get("element") or "")
+        ):
             self.irreversible.append(action)
         return client_result(output)
 
@@ -340,6 +354,7 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
         review = None
         review_context = None
         unconfirmed_done = False
+        questioned_sent = False
         review_enabled = (
             REVIEW_REPEAT and STYLE == "line" and not self.claude and MAX_STEPS >= 3
         )
@@ -1257,6 +1272,29 @@ class Executor(ModelCalls, PageChecks, BrowserActions):
                             )
                             unconfirmed_done = True
                             guessed = action.get("answer") or guessed
+                            last_screen_history_index = len(history) - 1
+                            break
+                        typed = [
+                            metric.action
+                            for metric in self.metrics
+                            if metric.action["action"] != "wait"
+                        ][-1:]
+                        if (
+                            action["action"] == "done"
+                            and not questioned_sent
+                            and SAYS_SENT.search(action.get("answer") or guessed)
+                            and typed
+                            and typed[0]["action"] in ("type", "append")
+                            and not typed[0]["text"].endswith("\n")
+                        ):
+                            # Without the confirmation a 35B Qwen typed a reply and reported it as sent.
+                            history.append(
+                                "done   NOT SENT YET: the last thing you did was type. If the request asks to send it, press Send "
+                                "now. If not, write done and say only what you did"
+                            )
+                            communication_history_count += 1
+                            questioned_sent = True
+                            guessed = ""
                             last_screen_history_index = len(history) - 1
                             break
                         if action["action"] == "done" and not action.get("answer"):

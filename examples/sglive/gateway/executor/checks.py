@@ -12,6 +12,7 @@ from gateway.executor.actions import (
     LEAVES,
     PLAN,
     RISKY,
+    SENDS,
     contextual_risk,
     is_backspace,
     is_checkout,
@@ -479,7 +480,8 @@ class PageChecks:
         self.approved_rebuilt_field = accept_rebuilt_field
         # A switch can be turned back, and pressing it again does the opposite.
         # An ordinary send can still have an effect even when it needs no extra prompt.
-        writes = RISKY.fullmatch(str(action.get("target") or (hit[1] if hit else "")))
+        name = action.get("target") or (hit and hit[1]) or action.get("element") or ""
+        writes = RISKY.fullmatch(name) or SENDS.fullmatch(name)
         if (
             (sensitive or writes)
             and not checkout

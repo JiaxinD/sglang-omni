@@ -347,6 +347,14 @@ RISKY = re.compile(
 )
 
 
+# The label of a button that sends, with what a page adds to it ("Send (⌘Enter)", "发送邮件"). A subject such as
+# "Send me the file" is none, and neither is Reply, which only opens a draft.
+SENDS = re.compile(
+    r"\W*(?:(?:re)?send|submit)(?:\W+(?:(?:re)?send|submit|it|now|all|this|the|a|your|e-?mail|mail|message|reply|review|"
+    r"comment|feedback|form|request|button|ctrl|control|command|cmd|enter|return)|\W*⌘\W*enter)*\W*|"
+    r"\W*(?:立即|确认|確認)?(?:(?:发送|提交|發送|傳送|送出)(?:邮件|郵件|消息|訊息|信息|回复|回覆|评论|評論|审核|表单|全部|按钮|按鈕)*\W*)+",
+    re.I,
+)
 # Note (cosekii): A subject describes a message, not what opening it does. Keep the accessible names of a button separate.
 TRANSACTION = re.compile(
     r"\b(?:pay|buy|sell|trade|transfer|purchase|checkout|(?:place|submit|confirm|complete) (?:the |your )?order|submit (?:the |your |a )?payment|order now|"
@@ -393,10 +401,10 @@ def contextual_risk(name: str, context: str) -> bool:
 def risky_control(name: str, *, content: bool = False) -> bool:
     """Ordinary writes rely on the model's full conversation, not a guess at the user's wording."""
     name = " ".join(name.split()).strip(" .!。！")
-    if re.search(r"(?:交易|付款)(?:记录|历史|通知)", name) or re.fullmatch(
-        r"transfer ownership", name, re.I
-    ):
+    if re.fullmatch(r"transfer ownership", name, re.I):
         return False
+    # Only the noun is harmless: "永久删除交易记录" still deletes for good.
+    name = re.sub(r"(?:交易|付款)(?:记录|历史|通知)", "", name)
     if PRICE.search(name) and re.match(
         r"^(?:send|give|pledge|发送|转给|付款)\b", name, re.I
     ):
