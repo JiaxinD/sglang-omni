@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
+from gateway import timing
 from gateway.config import settings
 from gateway.executor.executor import Executor, ScreenPrefill
 from gateway.executor.options import CLIENT, DESKTOP, MACOS, STYLE
@@ -204,6 +205,7 @@ class Speech:
             )
         if self.executor:
             self.executor.may_act.clear()
+            timing.mark("hold")
 
     def release(self) -> None:
         if self.speech or self.pending:
@@ -344,6 +346,7 @@ class Speech:
         else:
             text = reply.raise_for_status().json().get("text", "").strip()
         self.record(sample, (time.perf_counter() - started) * 1000)
+        timing.mark("asr", started, bytes=len(pcm))
         if VAD_TRACE:
             trace(f"asr {text!r}")
         return "" if only_vocabulary(text) else text
