@@ -281,10 +281,19 @@ def test_send_then_bare_done_keeps_the_answer(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.parametrize(
-    "label", ["Send", "Send (⌘Enter)", "Send reply", "Submit review", "发送邮件"]
+    "label, spoken",
+    [
+        ("Send", ""),
+        ("Send", "Send message"),
+        ("Send (⌘Enter)", ""),
+        ("Send reply", ""),
+        ("Submit review", ""),
+        ("发送邮件", ""),
+        ("发送消息", ""),
+    ],
 )
 def test_a_send_that_was_not_asked_about_is_noted(
-    monkeypatch: pytest.MonkeyPatch, label: str
+    monkeypatch: pytest.MonkeyPatch, label: str, spoken: str
 ) -> None:
     texts: list[str] = []
     replies = [f"click 500 500 {label}\n", "done"]
@@ -305,7 +314,7 @@ def test_a_send_that_was_not_asked_about_is_noted(
         assert "cannot be undone" in texts[1]
 
     run_on_page(
-        f'<button aria-label="{label}" style="position:fixed;inset:0">{label}</button>',
+        f'<button aria-label="{spoken}" style="position:fixed;inset:0">{label}</button>',
         check,
     )
 
