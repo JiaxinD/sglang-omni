@@ -1858,6 +1858,35 @@ def test_a_mark_counts_when_the_cost_is_not_in_the_page_text(checkout: str) -> N
     )
 
 
+@pytest.mark.parametrize(
+    "button",
+    [
+        "<button aria-label='Send message'>Send</button>",
+        "<button aria-label='Send message'><svg></svg></button>",
+        "<div role=button>发送</div>",
+        "<button>Submit</button>",
+        "<button>Delete</button>",
+    ],
+)
+def test_a_mark_counts_when_the_button_itself_sends_or_deletes(button: str) -> None:
+    """The model named it "Send to Kai"; the page stayed as it was, and the mail went out ten times."""
+
+    async def check(page):
+        runner = Executor("", "local", Tabs([page]), no_events, decline)
+        runner.may_act.set()
+        action = {"action": "click", "x": 500, "y": 500, "element": "To Kai"}
+        assert await runner.allowed(dict(action), None)
+        for name in ("To Kai", "Send to Kai"):
+            assert not await runner.allowed(
+                {**action, "element": name, "ask": True}, None
+            )
+
+    run_on_page(
+        f"<p>Draft to Kai</p><style>button,[role=button]{{position:fixed;inset:0}}</style>{button}",
+        check,
+    )
+
+
 def test_a_mark_counts_on_a_desktop(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_all(monkeypatch, "executor", "DESKTOP", True)
     runner = Executor("", "local", Tabs([object()]), no_events, decline)

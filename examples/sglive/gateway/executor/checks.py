@@ -161,6 +161,9 @@ class PageChecks:
         if DESKTOP or action["action"] != "click" or not name:
             return False
         try:
+            label, _, _, content, names = await self.answered(
+                self.read_target(action, False)
+            )
             shown = await self.answered(
                 asyncio.gather(
                     *(frame.evaluate(SHOWN_TEXT) for frame in self.page.frames)
@@ -169,7 +172,12 @@ class PageChecks:
         except PlaywrightError:
             return False
         # A screen that cannot be read proves nothing.
-        return bool(shown[0].strip()) and opens_only(name, "\n".join(shown))
+        # Note (Jiaxin Deng): the model wrote "Send to Kai" for a button that says Send, and the mail went out ten times.
+        pressed = [name, *names, *([] if content else [label])]
+        text = "\n".join(shown)
+        return bool(shown[0].strip()) and all(
+            opens_only(" ".join(one.split()), text) for one in pressed
+        )
 
     async def is_risky(self, action: dict, focus: object | None = None) -> bool:
         key = str(action.get("key") or "")
