@@ -54,7 +54,7 @@ VAD_EARLY_S = 0.25
 # steady noise cannot grow it without end and a long sentence is kept.
 MAX_CARRIED_BYTES = 12 * 16000 * 2
 # Prefill the screen while the user speaks.
-LISTEN_PREFILL = os.environ.get("LISTEN_PREFILL") == "1"
+LISTEN_PREFILL = os.environ.get("LISTEN_PREFILL", "1") == "1"
 # Note (Jiaxin Deng): per utterance, so an animated page or a failing server cannot keep the GPU busy.
 LISTEN_PREFILL_SENDS = 12
 LISTEN_PREFILL_PERIOD_S = 0.125
@@ -251,7 +251,7 @@ class Speech:
         if (
             LISTEN_PREFILL
             and STYLE == "line"
-            and not DESKTOP
+            and not CLIENT
             and not model_profile(VISION_MODEL).anthropic_api
             and is_own_server(VISION_URL)
             and not self.dictating
@@ -281,18 +281,24 @@ class Speech:
 
     async def prefill_screen(self, screen: ScreenPrefill) -> None:
         """Keeps the current screen prefilled until the utterance ends, one request at a time."""
+        seen, bodies = None, []
         while self.speech and self.clients and screen.sent < LISTEN_PREFILL_SENDS:
             if not screen.inflight:
                 try:
                     # Note (Jiaxin Deng): one try. Executor.screenshot() ends by stopping a page that does not load.
                     shot = await screen.camera.capture()
-                except PlaywrightError:
-                    shot = None
-                if shot and self.speech:
                     screen.head = self.look_head()
-                    for body in await screen.bodies(shot):
-                        if self.speech and not screen.inflight:
-                            screen.warm(body)
+                    # Note (Jiaxin Deng): on a Mac, asking for the window title at every capture can block the event loop.
+                    if not DESKTOP or seen != (shot, screen.head):
+                        bodies = await screen.bodies(shot)
+                        seen = shot, screen.head
+                    else:
+                        pass
+                except PlaywrightError:
+                    seen, bodies = None, []
+                for body in bodies:
+                    if self.speech and not screen.inflight:
+                        screen.warm(body)
             await asyncio.sleep(LISTEN_PREFILL_PERIOD_S)
 
     async def transcribe_carried(self, pcm: bytes, carried_bytes: int) -> str:

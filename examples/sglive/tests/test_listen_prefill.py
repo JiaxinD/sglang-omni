@@ -20,6 +20,7 @@ from gateway.session.memory import EventKind
 from patching import judge_by, patched, unfocused_page
 from PIL import Image
 from playwright.async_api import Error as PlaywrightError
+from test_tasks import ScriptedMac, Target
 
 LOUD = array("h", [2000] * 2048).tobytes()
 QUIET = bytes(4096)
@@ -38,6 +39,29 @@ def text_of(body: dict) -> str:
 
 def image_of(body: dict) -> str:
     return body["messages"][1]["content"][0]["image_url"]["url"]
+
+
+class Mac(ScriptedMac):
+    """Applications with a screenshot each, one of which can come to the front while the screen is captured."""
+
+    switch_during_capture = ""
+    captures = titles = 0
+    frames = {"Notes": jpeg(100), "Shop": jpeg(200)}
+
+    async def screenshot(self, *, target: Target, timeout: float = 0) -> bytes:
+        self.captures += 1
+        if self.switch_during_capture:
+            self.application, self.switch_during_capture = (
+                self.switch_during_capture,
+                "",
+            )
+        else:
+            pass
+        return self.frames[target.application]
+
+    async def title(self) -> str:
+        self.titles += 1
+        return self.application
 
 
 class ListenPrefillTest(unittest.IsolatedAsyncioTestCase):
@@ -534,10 +558,11 @@ class ListenPrefillTest(unittest.IsolatedAsyncioTestCase):
                 await self.gateway.stop("button")
                 setattr(self.gateway, name, None)
 
-    async def test_off_for_desktop_tools_claude_and_a_hosted_server(self) -> None:
-        self.page.foreground = self.page.focus = MagicMock()
+    async def test_off_for_a_client_screen_tools_claude_and_a_hosted_server(
+        self,
+    ) -> None:
         for name, value in (
-            ("DESKTOP", True),
+            ("CLIENT", True),
             ("STYLE", "tools"),
             ("VISION_MODEL", "claude-test"),
             ("VISION_URL", "https://vision.example.org/v1"),
@@ -655,6 +680,86 @@ class ListenPrefillTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNot(self.gateway.screen, screen)
         await self.gateway.stop("button")
         await self.assert_no_leak()
+
+    def use_mac(self) -> "Mac":
+        for package in ("executor", "session"):
+            self.patch(package, "DESKTOP", True)
+            self.patch(package, "MACOS", True)
+        mac = Mac("Notes")
+        self.gateway.tabs = Tabs([mac])
+        # The patches end before the clean-up of asyncSetUp, which then stops a browser page.
+        mac.evaluate = AsyncMock()
+        self.replies = iter(["click #1\ntype milk\nclick #2", "done ok"])
+        return mac
+
+    async def test_mac_step_0_shares_the_screen_of_the_front_window(self) -> None:
+        mac = self.use_mac()
+        with patched("session", "VISION_MODEL", "deepseek-test"):
+            await self.gateway.on_mic(LOUD)
+            await self.until(lambda: "end 1" in self.log)
+            self.assertEqual(mac.log, [])
+            await self.finish()
+        warm, step = self.warm[0], self.steps[0]
+        self.assertEqual(warm["messages"][0], step["messages"][0])
+        self.assertIn("1000x1000 screenshot", step["messages"][0]["content"])
+        self.assertEqual(image_of(warm), image_of(step))
+        self.assertTrue(text_of(step).startswith(text_of(warm) + self.heard))
+        self.assertEqual(set(self.prefilled()), {True})
+
+    async def test_mac_acts_the_same_with_and_without_prefill(self) -> None:
+        logs = []
+        mac = self.use_mac()
+        for enabled in (True, False):
+            with patch.object(speech, "LISTEN_PREFILL", enabled):
+                self.replies = iter(["click #1\ntype milk\nclick #2", "done ok"])
+                self.steps.clear()
+                mac.log.clear()
+                mac.texts.clear()
+                mac.focused = ""
+                await self.gateway.on_mic(LOUD)
+                await asyncio.sleep(0.1)
+                await self.finish()
+                logs.append((list(mac.log), [body["messages"] for body in self.steps]))
+                await self.gateway.stop("button")
+                self.gateway.memory.reset()
+        self.assertEqual(logs[0][0], ["Save {'Note': 'milk'}"])
+        self.assertEqual(logs[0], logs[1])
+
+    async def test_mac_step_0_looks_again_after_a_window_switch(self) -> None:
+        mac = self.use_mac()
+        await self.gateway.on_mic(LOUD)
+        await self.until(lambda: "end 1" in self.log)
+        await self.silence(2)
+        mac.application = "Shop"
+        self.replies = iter(["done ok"])
+        await self.finish()
+        self.assertIn("Active window: Shop", text_of(self.steps[0]))
+        self.assertEqual(image_of(self.steps[0]), data_url(mac.frames["Shop"]))
+        self.assertNotIn(image_of(self.steps[0]), map(image_of, self.warm))
+
+    async def test_mac_capture_during_a_window_switch_is_not_sent(self) -> None:
+        mac = self.use_mac()
+        mac.switch_during_capture = "Shop"
+        await self.gateway.on_mic(LOUD)
+        await self.until(lambda: "end 1" in self.log)
+        self.assertEqual(
+            {image_of(body) for body in self.warm}, {data_url(mac.frames["Shop"])}
+        )
+
+    async def test_mac_title_is_read_once_for_an_unchanged_screen(self) -> None:
+        mac = self.use_mac()
+        await self.gateway.on_mic(LOUD)
+        await self.until(lambda: mac.captures > 5)
+        self.assertEqual(mac.titles, 1)
+        self.assertEqual(len(self.warm), 2)
+
+    async def test_mac_prefill_survives_an_unreadable_window(self) -> None:
+        mac = self.use_mac()
+        with patch.object(mac, "title", side_effect=PlaywrightError("no front app")):
+            await self.gateway.on_mic(LOUD)
+            await self.until(lambda: mac.captures > 2)
+            self.assertEqual(self.warm, [])
+        await self.until(lambda: "end 1" in self.log)
 
     async def test_flag_off_sends_only_the_steps(self) -> None:
         with patch.object(speech, "LISTEN_PREFILL", False):

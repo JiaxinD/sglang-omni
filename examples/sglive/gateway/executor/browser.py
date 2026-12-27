@@ -536,6 +536,16 @@ class BrowserActions:
         return sent
 
     async def capture(self) -> bytes:
+        if MACOS:
+            target = self.page.foreground()
+            self.image_size = target.image_size
+            shot = await self.page.screenshot(timeout=2000, target=target)
+            if self.page.foreground() != target:
+                raise PlaywrightError("The front window changed during the capture")
+            else:
+                return shot
+        else:
+            pass
         await self.page.wait_for_load_state("domcontentloaded", timeout=5000)
         return await self.page.screenshot(type="jpeg", quality=70, timeout=2000)
 

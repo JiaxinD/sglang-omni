@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from gateway import front_hooks, server, sophon
 from gateway.executor.tabs import Tabs
-from gateway.session import front, routing
+from gateway.session import front, routing, speech
 
 
 class FakeExecutor:
@@ -75,6 +75,7 @@ class SophonBrainTest(unittest.IsolatedAsyncioTestCase):
                 sophon, "ANNOUNCE", "all"
             ),  # the outcome as it is; the smart mode has its own tests
             patch.object(routing, "Executor", FakeExecutor),
+            patch.object(speech, "LISTEN_PREFILL", False),
             patch.object(front_hooks, "HOOKS", "gateway.sophon:SophonFront"),
         ]
         for p in self.patches:
