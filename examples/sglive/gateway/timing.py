@@ -197,12 +197,12 @@ def timed_reply(
     @functools.wraps(function)
     async def stream(*args: P.args, **kwargs: P.kwargs) -> AsyncIterator[str]:
         started, characters, ok = time.perf_counter(), 0, True
-        is_first, arrived = True, None
+        begun, is_first, arrived = started, True, None
         try:
             async with aclosing(function(*args, **kwargs)) as reply:
                 async for text in reply:
                     if text and is_first:
-                        mark("first_token", started)
+                        mark("first_token", begun)
                         is_first = False
                     else:
                         pass

@@ -272,3 +272,21 @@ def test_only_the_first_action_of_a_step_is_the_first() -> None:
     assert not timing.begin_action(2, "wait")
     timing.begin_step(1)
     assert timing.begin_action(3, "click")
+
+
+def test_the_first_token_counts_from_the_request(writer: timing.Writer) -> None:
+    @timing.timed_reply
+    async def reply():
+        await asyncio.sleep(0.05)
+        yield ""
+        await asyncio.sleep(0.02)
+        yield "done"
+
+    async def run() -> None:
+        async for _ in reply():
+            await asyncio.sleep(0.01)
+
+    asyncio.run(run())
+    drain(writer)
+    [first] = [row for row in rows(writer.path.parent) if row["name"] == "first_token"]
+    assert first["ms"] >= 75
