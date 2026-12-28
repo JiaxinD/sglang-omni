@@ -86,7 +86,7 @@ class FakeObservation:
         self.last_outcome = "invalidated"
 
     async def capture(self, deadline, *, required=False):
-        from gateway.desktop.macos import NativeCapture
+        from gateway.desktop.native_capture import NativeCapture
 
         async def sample(target, deadline, *, not_before=0):
             image = ScreenSample(await self.page.screenshot(target=target))

@@ -124,7 +124,7 @@ def test_stream_reuses_configuration_and_rejects_an_ended_lease(monkeypatch):
 
 @native_only
 def test_cancelled_capture_cannot_publish():
-    from gateway.desktop.macos import NativeCapture
+    from gateway.desktop.native_capture import NativeCapture
 
     async def run():
         async def slow(*args, **kwargs):
@@ -148,7 +148,7 @@ def test_cancelled_capture_cannot_publish():
 
 @native_only
 def test_focus_recapture_uses_a_new_frame_fence():
-    from gateway.desktop.macos import NativeCapture
+    from gateway.desktop.native_capture import NativeCapture
 
     async def run():
         def sample():
@@ -279,7 +279,8 @@ def test_one_shot_preview_keeps_only_the_release_probe(monkeypatch):
 
 @native_only
 def test_failed_native_dispatch_invalidates_an_accepted_observation():
-    from gateway.desktop.macos import DesktopPage, NativeCapture
+    from gateway.desktop.macos import DesktopPage
+    from gateway.desktop.native_capture import NativeCapture
 
     async def run():
         page = DesktopPage.__new__(DesktopPage)
