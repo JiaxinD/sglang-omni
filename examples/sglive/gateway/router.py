@@ -177,6 +177,35 @@ STOP_TASK_RULE = (
 )
 STOP_TASK_TOOL = tool("stop", "End the task you are doing now", {})
 
+# Note (Jiaxin Deng): with close_caption alone, Qwen4-35B dropped the rest of "关掉字幕，再打开计算器" whatever the rule
+# said. It does choose a tool that says what the words are, so the two others stand for a route.
+CLOSE_CAPTION_RULE = (
+    "\n"
+    "close_caption: your last answer or progress is on the screen now in your own caption (字幕), a small box over the "
+    "other windows, and closing or hiding that box is the whole request, in any wording. When the words name another "
+    "person (Anna, could you ...; 老赵，...), it is close_caption_of_another. 字幕 or captions with no other owner named "
+    "are yours (关字幕, captions off), and so are 这个, 它, this, that or it with nothing else named (关闭这个, 把它关掉, close "
+    "this). It is not for a window, tab, page, dialog, app or file, nor for the captions of a video, a website, a "
+    "call or another app, nor for turning captions on (打开字幕, 字幕打开), changing them or asking what they say: those are "
+    "look, or press_key as before. A remark about captions is ignore as before.\n"
+    "close_caption_and_more: the words ask to close your caption and also for another thing, as in 关掉字幕，再打开计算器 or "
+    "close it and search for shoes.\n"
+    "close_caption_of_another: the words tell a person, whom they name, to close captions or a caption file on their "
+    "side."
+)
+CLOSE_CAPTION_TOOLS = [
+    tool(name, description, {})
+    for name, description in {
+        "close_caption": "Close your own caption, the box with your last answer, when that is all they ask for",
+        "close_caption_and_more": "Close your caption and also do the other thing that they ask for",
+        "close_caption_of_another": "The words call another person by name and ask that person to close captions or a caption file",
+    }.items()
+]
+CAPTION_ROUTES = {
+    "close_caption_and_more": "look",
+    "close_caption_of_another": "ignore",
+}
+
 
 # Note (Yihao Quan): several rules of router_prompt claim the same words. For a dictated question Qwen3.8-27B followed look, and for thanks DeepSeek followed dictate. This prompt describes each tool once.
 def dictation_prompt(desktop: bool) -> str:
@@ -1153,6 +1182,7 @@ async def route_request(
     is_dictation_mode: bool = False,
     *,
     allow_stop: bool = False,
+    is_caption_shown: bool = False,
 ) -> dict:
     """A look has alone=True when the router found that the words need no earlier request."""
     if not is_dictation_mode and (route := instant(text)) is not None:
@@ -1180,6 +1210,11 @@ async def route_request(
         if allow_stop:
             prompt += STOP_TASK_RULE
             tools = [*tools, STOP_TASK_TOOL]
+        else:
+            pass
+        if is_caption_shown:
+            prompt += CLOSE_CAPTION_RULE
+            tools = [*tools, *CLOSE_CAPTION_TOOLS]
         else:
             pass
     if not is_dictation_mode and DICTATION_MENTION.search(in_simplified(text)):
@@ -1276,6 +1311,8 @@ async def route_request(
                 return {"action": "look"}
         else:
             route = call.action(active_parameters)
+    if route["action"] in CAPTION_ROUTES:
+        return {"action": CAPTION_ROUTES[route["action"]]}
     if route["action"] in CLICK_COUNT_PARAMETERS:
         fields = CLICK_COUNT_PARAMETERS[route["action"]]
         if (

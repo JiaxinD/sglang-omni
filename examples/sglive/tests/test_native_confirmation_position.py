@@ -667,6 +667,38 @@ def test_the_native_box_stays_until_it_is_closed_and_the_next_reply_reopens_it(
     session.run(scenario)
 
 
+def test_the_native_caption_closes_by_voice(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = NativePanelSession(monkeypatch, (0, 0, 1440, 900), 2)
+
+    def said() -> list[bool]:
+        messages = [call.args[0] for call in bar_macos.send_message.call_args_list]
+        return [
+            message["shown"] for message in messages if message["type"] == "bar_caption"
+        ]
+
+    def scenario() -> None:
+        session.event({"type": "session_state", "connected": True})
+        session.event({"type": "task", "text": "整理报告", "route": "look"})
+        session.event({"type": "done", "answer": "报告好了。"})
+        assert session.box.show.call_args.args[0].text == "报告好了。"
+        session.box.show.reset_mock()
+        session.box.hide.reset_mock()
+        session.event(
+            {"type": "ignored", "text": "把字幕关掉", "reason": "close_caption"}
+        )
+        session.tick()
+        session.box.hide.assert_called()
+        session.box.show.assert_not_called()
+        session.event({"type": "task", "text": "查天气", "route": "look"})
+        session.event({"type": "done", "answer": "今天晴。"})
+        assert session.box.show.call_args.args[0].text == "今天晴。"
+        session.controls.dismiss_box()
+        session.tick()
+        assert said() == [True, False, True, False]
+
+    session.run(scenario)
+
+
 def test_the_native_reply_and_step_are_beside_the_pointer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -668,6 +668,25 @@ def test_the_windows_reply_is_moved_resized_and_closed_by_hand(
     windows.run(script)
 
 
+def test_the_windows_reply_beside_the_pointer_closes_by_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("tkinter")
+    windows = FakeWindows(monkeypatch)
+    session = Session()
+    closed = {"type": "ignored", "text": "把字幕关掉", "reason": "close_caption"}
+
+    def script() -> None:
+        windows.show(session.follow(TASK, click(1200, 300), done("都好了。")))
+        assert windows.reply.is_shown
+        windows.show(session.follow(closed))
+        assert not windows.reply.is_shown
+        windows.show(session.follow(TASK, click(300, 200), done("今天晴。")))
+        assert windows.reply.is_shown
+
+    windows.run(script)
+
+
 @pytest.mark.parametrize("edge_offset", [-2, -60])
 def test_a_drag_that_the_agent_interrupts_does_not_close_the_windows_reply(
     monkeypatch: pytest.MonkeyPatch, edge_offset: int

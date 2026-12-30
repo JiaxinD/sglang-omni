@@ -103,6 +103,7 @@ class BarView:
     assistant_kind: Literal["progress", "question", "mic_check"] | None = None
     question_id: int | None = None
     assistant_revision: int = 0
+    is_box_closed: bool = False
     # What went wrong. It is no reply of the assistant.
     notice: str = ""
     command: str = ""
@@ -158,6 +159,16 @@ def box_content(view: BarView) -> BoxContent | None:
         text=text,
         reply_start=len(text) - len(latest),
         needs=reply_hint(view) if view.question_id is not None else "",
+    )
+
+
+def shows_caption(view: BarView, closed_revision: int) -> bool:
+    """Whether there is a caption that the user can close, over the capsule or beside the pointer."""
+    return (
+        view.connected
+        and view.question_id is None
+        and view.assistant_revision != closed_revision
+        and box_content(replace(view, reply_point=None)) is not None
     )
 
 
@@ -676,6 +687,8 @@ class Bar:
         self.assistant_kind: Literal["progress", "question", "mic_check"] | None = None
         self.question_id: int | None = None
         self.assistant_revision = 0
+        # The revision that the user closed by voice.
+        self.closed_revision = -1
         self.task = self.command = self.pending_command = ""
         self.box_task = ""
         self.box_id = 0
@@ -1155,6 +1168,15 @@ class Bar:
             # Note (Zihao Wang): the task can finish while the progress question is being transcribed.
             self.is_hearing = False
             return self.view()
+        elif kind == "ignored" and event.get("reason") == "close_caption":
+            self.closed_revision = self.assistant_revision
+            if self.is_looking or was_running:
+                pass
+            else:
+                self.phase = Phase.IDLE
+                self.status = self.outcome = (
+                    "字幕已关闭" if chinese else "Caption closed"
+                )
         elif kind == "ignored" and (
             (
                 not self.is_looking
@@ -1258,8 +1280,9 @@ class Bar:
                 self.assistant_revision += 1
                 self.is_box_over = True
             elif not self.is_box_over:
-                # Nothing is left, so the next caption has a place of its own.
+                # Nothing is left, so the next caption has a place of its own, also when this one was closed.
                 self.box_id += 1
+                self.assistant_revision += 1
             else:
                 pass
         if not self.is_box_over or self.has_drawn:
@@ -1349,6 +1372,7 @@ class Bar:
             assistant_kind=self.assistant_kind,
             question_id=self.question_id,
             assistant_revision=self.assistant_revision,
+            is_box_closed=self.closed_revision == self.assistant_revision,
             notice=self.notice,
             command="" if self.is_dictating else command,
             is_box_over=self.is_box_over,
@@ -1474,6 +1498,8 @@ class BarProcess:
         self.text = text
         self.closed = closed
         self.reply = reply
+        # Only the bar knows it, as a click on the cross or its timer closes the caption there.
+        self.is_caption_shown = False
         self.pointer_id = 0
         self.pending_acks: dict[int, asyncio.Future[None]] = {}
         self.writer = threading.Thread(target=self.write_lines, daemon=True)
@@ -1512,6 +1538,8 @@ class BarProcess:
             event_type = event.get("type")
             if event_type == "bar_process" and type(event.get("id")) is int:
                 self.window_process_id = event["id"]
+            elif event_type == "bar_caption":
+                self.is_caption_shown = event.get("shown") is True
             elif event_type == "bar_ack" and type(event.get("id")) is int:
                 self.control_loop.call_soon_threadsafe(self.acknowledge, event["id"])
             elif (

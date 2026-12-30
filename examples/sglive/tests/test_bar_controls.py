@@ -147,6 +147,11 @@ def test_bar_control_commands_and_matching_pointer_ack() -> None:
             panel.receive(b'{"type":"bar_text","text":" "}')
             await asyncio.sleep(0)
             panel.text.assert_called_once_with("open notes")
+            assert not panel.is_caption_shown
+            panel.receive(b'{"type":"bar_caption","shown":true}')
+            assert panel.is_caption_shown
+            panel.receive(b'{"type":"bar_caption","shown":false}')
+            assert not panel.is_caption_shown
             request = asyncio.create_task(panel.lock_pointer())
             await asyncio.sleep(0)
             lock = panel.send.call_args.args[0]

@@ -61,6 +61,7 @@ from gateway.bar.state import (
     is_at_caption,
     is_inside,
     reply_view,
+    shows_caption,
     start_reading,
 )
 from PIL import Image, ImageFont
@@ -734,6 +735,7 @@ def main() -> None:
     pressed_cross: int | None = None
     drawn_capsule = 0.0
     reply_timer = ReplyTimer(sys.argv)
+    is_caption_shown = False
 
     def fit_capsule() -> None:
         """Gives the capsule the room of the request, or of what the user types."""
@@ -1155,8 +1157,9 @@ def main() -> None:
         )
 
     def close_old_reply() -> None:
-        if box.closed_revision != current.assistant_revision and reply_timer.is_over(
-            current, time.monotonic(), is_reading
+        if box.closed_revision != current.assistant_revision and (
+            current.is_box_closed
+            or reply_timer.is_over(current, time.monotonic(), is_reading)
         ):
             close_caption()
         else:
@@ -1217,7 +1220,7 @@ def main() -> None:
             pass
 
     def refresh() -> None:
-        nonlocal phase, received, current, pressed_at
+        nonlocal phase, received, current, pressed_at, is_caption_shown
         hand_back()
         latest = None
         ack_ids = []
@@ -1278,6 +1281,11 @@ def main() -> None:
         if has_controls and current is not None:
             show_beside_pointer(is_new)
             close_old_reply()
+            if shows_caption(current, box.closed_revision) != is_caption_shown:
+                is_caption_shown = not is_caption_shown
+                send_message({"type": "bar_caption", "shown": is_caption_shown})
+            else:
+                pass
         else:
             pass
         update_annotations()

@@ -46,6 +46,7 @@ from gateway.bar.state import (
     panel_anchor,
     panel_origin,
     reply_view,
+    shows_caption,
     start_reading,
 )
 
@@ -773,6 +774,7 @@ def main() -> None:
     resize_timer: AppKit.NSTimer | None = None
     destination = width
     dismissed_revision = -1
+    is_caption_shown = False
     reply_timer = ReplyTimer(sys.argv)
     command_text = ""
     bar_offset_points = command_offset = 0.0
@@ -1388,6 +1390,7 @@ def main() -> None:
     def refresh(timer: AppKit.NSTimer) -> None:
         nonlocal panel_visible, hidden_for_pointer_lock, placed, tracked_screen
         nonlocal checked_at, current_view, limit_notice_until, anchor, dock, last_layout
+        nonlocal is_caption_shown
         now = time.monotonic()
         limit_notice_expired = bool(
             has_controls and limit_notice_until and now >= limit_notice_until
@@ -1546,8 +1549,15 @@ def main() -> None:
                 frame.size.width - CLOSE_OVERHANG,
                 bar_offset_points + BAR_HEIGHT + growth_points,
             )
-            if reply_timer.is_over(current_view, now, is_reading):
+            if current_view.is_box_closed or reply_timer.is_over(
+                current_view, now, is_reading
+            ):
                 dismiss_box()
+            else:
+                pass
+            if shows_caption(current_view, dismissed_revision) != is_caption_shown:
+                is_caption_shown = not is_caption_shown
+                send_message({"type": "bar_caption", "shown": is_caption_shown})
             else:
                 pass
             is_question = current_view.question_id is not None

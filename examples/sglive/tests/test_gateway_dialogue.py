@@ -2268,3 +2268,77 @@ def test_the_bar_shows_the_answer_as_a_result() -> None:
     bar.apply({"type": "task", "text": "你是谁", "route": "reply"})
     view = bar.apply({"type": "done", "status": "completed", "answer": "我是小助手。"})
     assert view.phase is Phase.IDLE and "我是小助手。" in str(view)
+
+
+def ignored(gateway: Gateway) -> list[dict]:
+    events = [call.args[0] for call in gateway.broadcast.await_args_list]
+    return [event for event in events if event["type"] == "ignored"]
+
+
+def test_the_caption_is_closed_by_voice_without_a_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        async with progress_dialogue(monkeypatch) as (gateway, route):
+            monkeypatch.setattr(routing, "SPECULATE", False)
+            monkeypatch.setattr(routing, "DESKTOP", True)
+            gateway.bar = Mock(is_caption_shown=True)
+            gateway.task = gateway.executor = gateway.task_progress = None
+            gateway.memory.record(EventKind.RESULT, "Done")
+            route.return_value = {"action": "close_caption"}
+            executor = AsyncMock()
+            monkeypatch.setattr(Executor, "run", executor)
+            history = gateway.memory.lines()
+            await submit_reply(gateway, "voice", "关闭这个")
+            assert ignored(gateway) == [
+                {"type": "ignored", "text": "关闭这个", "reason": "close_caption"}
+            ]
+            executor.assert_not_awaited()
+            assert route.await_count == 1
+            assert gateway.task is None and gateway.memory.lines() == history
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("is_shown", "desktop"), [(True, True), (False, True), (True, False)]
+)
+def test_the_captions_of_a_video_are_a_task_for_the_screen(
+    monkeypatch: pytest.MonkeyPatch, is_shown: bool, desktop: bool
+) -> None:
+    async def run() -> None:
+        async with progress_dialogue(monkeypatch) as (gateway, route):
+            monkeypatch.setattr(routing, "SPECULATE", False)
+            monkeypatch.setattr(routing, "DESKTOP", desktop)
+            gateway.bar = Mock(is_caption_shown=is_shown)
+            gateway.task = gateway.executor = gateway.task_progress = None
+            route.return_value = {"action": "look"}
+            executor = AsyncMock(return_value=None)
+            monkeypatch.setattr(Executor, "run", executor)
+            await submit_reply(gateway, "voice", "把 YouTube 的字幕关掉")
+            await asyncio.wait_for(gateway.task, 1)
+            executor.assert_awaited_once()
+            is_told = route.await_args.kwargs.get("is_caption_shown", False)
+            assert is_told == (is_shown and desktop)
+            assert not ignored(gateway)
+
+    asyncio.run(run())
+
+
+def test_a_stop_is_a_stop_while_the_caption_is_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        async with progress_dialogue(monkeypatch) as (gateway, route):
+            monkeypatch.setattr(routing, "DESKTOP", True)
+            gateway.bar = Mock(is_caption_shown=True)
+            route.return_value = {"action": "stop"}
+            # A task without words has nothing to judge against, so the router gets these.
+            gateway.task_words = []
+            task = gateway.task = asyncio.create_task(asyncio.sleep(60))
+            await asyncio.wait_for(submit_reply(gateway, "voice", "算了，不用弄了"), 1)
+            assert task.cancelled() and gateway.task is None
+            assert "is_caption_shown" not in route.await_args.kwargs
+            assert not ignored(gateway)
+
+    asyncio.run(run())

@@ -568,6 +568,92 @@ def test_the_windows_cross_dismisses_only_the_current_notice(
     windows.run(script)
 
 
+CLOSED = {"type": "ignored", "text": "把字幕关掉", "reason": "close_caption"}
+
+
+def test_the_caption_closed_by_voice_comes_back_with_the_next_result() -> None:
+    bar, view = follow(TASK, {"type": "done", "answer": "都好了。"})
+    assert box_content(view) and not view.is_box_closed
+    bar.apply({"type": "phase", "phase": "routing"})
+    view = bar.apply(CLOSED)
+    assert view.is_box_closed and capsule(view)[0] == "字幕已关闭"
+    bar.apply({"type": "task", "text": "查天气", "route": "look"})
+    view = bar.apply({"type": "done", "answer": "今天晴。"})
+    assert box_content(view).text == "今天晴。" and not view.is_box_closed
+
+
+def test_the_caption_closed_during_a_task_leaves_the_task_as_it_is() -> None:
+    bar, before = follow(TASK, progress("甲：好了"))
+    view = bar.apply(CLOSED)
+    assert view.is_box_closed
+    assert replace(view, is_box_closed=False) == before
+    view = bar.apply({"type": "done", "answer": "都好了。"})
+    assert box_content(view).text.endswith("都好了。") and not view.is_box_closed
+
+
+def test_closing_an_answer_about_the_progress_does_not_hide_the_next_task() -> None:
+    """The answer was gone at the end, and the first line of the next task had the number of the closed caption."""
+    bar, _ = follow(TASK, progress("第 1 步", requested=True, snapshot=True))
+    assert bar.apply(CLOSED).is_box_closed
+    bar.apply({"type": "action_started", "step": 0, "action": SEND})
+    bar.apply({"type": "stopped", "reason": "bar"})
+    bar.apply({"type": "task", "text": "查天气", "route": "look"})
+    view = bar.apply(progress("北京：晴"))
+    assert box_content(view).text == "北京：晴" and not view.is_box_closed
+
+
+def test_the_windows_caption_closes_by_voice(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("tkinter")
+    windows = FakeWindows(monkeypatch)
+    bar, view = follow(TASK, {"type": "done", "answer": "都好了。"})
+
+    def height() -> int:
+        return windows.user.UpdateLayeredWindow.call_args.args[3]._obj.cy
+
+    def script() -> None:
+        windows.show(view)
+        assert height() > HEIGHT
+        windows.show(bar.apply(CLOSED))
+        assert height() == HEIGHT
+        bar.apply({"type": "task", "text": "查天气", "route": "look"})
+        windows.show(bar.apply({"type": "done", "answer": "今天晴。"}))
+        assert height() > HEIGHT
+
+    windows.run(script)
+
+
+def test_the_windows_bar_says_whether_its_caption_is_shown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("tkinter")
+    windows = FakeWindows(monkeypatch)
+    bar, view = follow({"type": "session_state", "connected": True}, TASK)
+
+    def said() -> list[bool]:
+        return [
+            message["shown"]
+            for message in windows.sent()
+            if message["type"] == "bar_caption"
+        ]
+
+    def script() -> None:
+        windows.show(view)
+        assert said() == []
+        windows.show(bar.apply({"type": "done", "answer": "都好了。"}))
+        windows.show(bar.apply({"type": "phase", "phase": "routing"}))
+        assert said() == [True]
+        windows.mouse("<ButtonPress-1>", WIDTH - 16, 16)
+        windows.mouse("<ButtonRelease-1>", WIDTH - 16, 16)
+        windows.polls.pop()()
+        assert said() == [False]
+        windows.show(bar.apply({"type": "error", "message": "Recognition timed out"}))
+        assert said() == [True]
+        windows.show(bar.apply(CLOSED))
+        assert said() == [False]
+
+    windows.run(script)
+
+
 def test_the_windows_box_scrolls_and_stays_closed_until_the_next_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

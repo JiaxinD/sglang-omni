@@ -326,7 +326,7 @@ def native_session(desktop: Desktop, panel: Bar) -> tuple[Gateway, Mock]:
     session.tabs = Tabs([desktop])
     session.clients.add(AsyncMock())
     session.desktop_connected = True
-    bar = Mock()
+    bar = Mock(is_caption_shown=False)
     bar.send.side_effect = panel.apply
     bar.process.poll.return_value = None
     session.bar = bar

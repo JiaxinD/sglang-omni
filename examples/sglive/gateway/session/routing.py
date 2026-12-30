@@ -1794,6 +1794,16 @@ class Routing:
                         EXECUTOR_REASONING,
                         is_same_window,
                         **({"allow_stop": True} if is_busy else {}),
+                        # Note (Jiaxin Deng): told of the caption, Qwen4-35B let a task go on after "算了不用了", and in
+                        # browser mode took the open tab for "open that tab" (39 of 40), so neither is told.
+                        **(
+                            {"is_caption_shown": True}
+                            if DESKTOP
+                            and not is_busy
+                            and self.bar is not None
+                            and self.bar.is_caption_shown
+                            else {}
+                        ),
                     )
                 draft = None
                 try:
@@ -1846,6 +1856,7 @@ class Routing:
                     "progress",
                     "resume",
                     "start_dictation_mode",
+                    "close_caption",
                 ):
                     text = await polishing
                     partial = partial or text != heard
@@ -2121,6 +2132,13 @@ class Routing:
                         await self.ask_about_waiting()
                     else:
                         pass
+                    return
+                elif route["action"] == "close_caption":
+                    self.pending_text = None
+                    # The bar closes its caption on this reason, and any other client has nothing to do.
+                    await self.broadcast(
+                        {"type": "ignored", "text": text, "reason": "close_caption"}
+                    )
                     return
                 elif route["action"] == "start_dictation_mode":
                     await self.dictate(

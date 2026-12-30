@@ -148,6 +148,41 @@ def test_stop_is_offered_only_while_a_task_runs() -> None:
 
 
 @pytest.mark.parametrize(
+    "name,action",
+    [
+        ("close_caption", "close_caption"),
+        # The words also ask for something else, which must not be lost, or are for another person.
+        ("close_caption_and_more", "look"),
+        ("close_caption_of_another", "ignore"),
+    ],
+)
+def test_the_caption_can_be_closed_only_while_it_is_shown(
+    name: str, action: str
+) -> None:
+    sent: list[dict] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        call = {"function": {"name": name, "arguments": "{}"}}
+        return httpx.Response(
+            200, json={"choices": [{"message": {"tool_calls": [call]}}]}
+        )
+
+    async def run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as http:
+            request = http, "http://model/v1", "model", "把字幕关掉", [], "", ""
+            route = await router.route_request(*request, is_caption_shown=True)
+            assert route == {"action": action}
+            with pytest.raises(ValueError, match="Invalid function call"):
+                await router.route_request(*request)
+        shown, hidden = (body["messages"][0]["content"] for body in sent)
+        assert shown == hidden + router.CLOSE_CAPTION_RULE
+        assert sent[0]["tools"] == [*sent[1]["tools"], *router.CLOSE_CAPTION_TOOLS]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
     ("content", "verdict"),
     [
         ("change", "change"),
