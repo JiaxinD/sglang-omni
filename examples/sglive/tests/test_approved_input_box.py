@@ -587,3 +587,159 @@ def test_words_for_someone_else_are_never_in_the_box(run: Callable[..., None]) -
         assert session.status == NOT_FOR_SGLIVE
 
     run(scenario, "ignore")
+
+
+@pytest.mark.parametrize("is_separate", [True, False])
+@pytest.mark.parametrize("is_late", [True, False])
+def test_a_separate_request_during_a_task_waits_for_its_end(
+    run: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    is_separate: bool,
+    is_late: bool,
+) -> None:
+    """The model of the steps drops it like side talk, and it was lost. The running task keeps nothing of it."""
+    words = "另外在日历上建一个明天三点的会议"
+
+    async def scenario(session: Session) -> None:
+        gateway, answered = session.gateway, asyncio.Event()
+
+        async def read(*args: object, **options: object) -> bool:
+            await answered.wait()
+            return is_separate
+
+        monkeypatch.setattr(routing, "is_separate_request", read)
+        session.work(speech_in_steps=True)
+        verdict = {"type": "speech_verdict", "accepted": [], "dismissed": [words]}
+        await asyncio.wait_for(gateway.on_executor_event(verdict), 1)
+        if is_late:
+            gateway.task_progress = None
+        else:
+            pass
+        answered.set()
+        await asyncio.gather(*gateway.finding_requests)
+        assert session.box == (words if is_separate else REQUEST)
+        assert gateway.task_words == [REQUEST]
+        assert not gateway.executor.may_act.speech.corrections
+        if not is_late:
+            assert [request.text for request in gateway.waiting] == [
+                words
+            ] * is_separate
+            await gateway.ask_about_waiting()
+        else:
+            pass
+        # Once the task is over, the user is asked about it.
+        assert not gateway.waiting
+        assert [offer.text for offer, _ in filter(None, [gateway.offer])] == (
+            [words] * is_separate
+        )
+
+    run(scenario)
+
+
+SEPARATE = "另外在日历上建一个明天三点的会议"
+
+
+@pytest.mark.parametrize("newer", ["change", "answer", "stop", "side talk"])
+def test_a_slow_reading_leaves_newer_words_in_the_box(
+    run: Callable[..., None], monkeypatch: pytest.MonkeyPatch, newer: str
+) -> None:
+    async def scenario(session: Session) -> None:
+        gateway, answered = session.gateway, asyncio.Event()
+
+        async def read(
+            http: object, url: str, model: str, words: str, *_, **__
+        ) -> bool:
+            await answered.wait()
+            return words == SEPARATE
+
+        async def polish(text: str) -> str:
+            await answered.wait()
+            return f"{text}。"
+
+        monkeypatch.setattr(routing, "is_separate_request", read)
+
+        async def judge(words: str) -> str:
+            if words != "算了":
+                return "ignore"
+            else:
+                return "stop"
+
+        gateway.polish, gateway.verdict_while_waiting = polish, judge
+        session.work(speech_in_steps=True)
+        verdict = {"type": "speech_verdict", "accepted": [], "dismissed": [SEPARATE]}
+        await gateway.on_executor_event(verdict)
+        if newer == "change":
+            await gateway.on_executor_event(
+                {"type": "speech_verdict", "accepted": ["改成蓝色"], "dismissed": []}
+            )
+        elif newer == "answer":
+            session.show({"type": "request", "text": "蓝色"})
+            await gateway.broadcast({"type": "question_answered", "text": "蓝色"})
+        else:
+            await gateway.on_executor_event(
+                {
+                    "type": "speech_verdict",
+                    "accepted": [],
+                    "dismissed": ["算了" if newer == "stop" else "吃火锅吧"],
+                }
+            )
+        answered.set()
+        await asyncio.gather(*gateway.finding_requests)
+        await asyncio.sleep(0.01)
+        # It waits all the same.
+        assert [request.text for request in gateway.waiting] == [SEPARATE]
+        expected = {"change": "改成蓝色。", "answer": "蓝色", "stop": "算了。"}
+        # Side talk never goes into the box, so the request is still the last thing said to SGLive.
+        assert session.box == expected.get(newer, SEPARATE)
+
+    run(scenario)
+
+
+def test_a_stop_ends_the_reading_of_skipped_words(
+    run: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(session: Session) -> None:
+        gateway, answered = session.gateway, asyncio.Event()
+
+        async def read(*_, **__) -> bool:
+            await answered.wait()
+            return True
+
+        monkeypatch.setattr(routing, "is_separate_request", read)
+        session.work(speech_in_steps=True)
+        verdict = {"type": "speech_verdict", "accepted": [], "dismissed": [SEPARATE]}
+        await gateway.on_executor_event(verdict)
+        await asyncio.sleep(0)
+        readings = list(gateway.finding_requests)
+        await gateway.stop("bar")
+        answered.set()
+        await asyncio.gather(*readings, return_exceptions=True)
+        assert readings[0].cancelled()
+        assert not gateway.waiting and gateway.offer is None
+
+    run(scenario)
+
+
+def test_a_request_read_after_a_task_without_progress_is_offered(
+    run: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(session: Session) -> None:
+        gateway, answered = session.gateway, asyncio.Event()
+
+        async def read(*_, **__) -> bool:
+            await answered.wait()
+            return True
+
+        monkeypatch.setattr(routing, "is_separate_request", read)
+        session.work(speech_in_steps=True)
+        gateway.task_progress = None
+        verdict = {"type": "speech_verdict", "accepted": [], "dismissed": [SEPARATE]}
+        await gateway.on_executor_event(verdict)
+        gateway.task.cancel()
+        await asyncio.wait([gateway.task])
+        answered.set()
+        await asyncio.gather(*gateway.finding_requests)
+        assert not gateway.waiting
+        assert gateway.offer[0].text == SEPARATE
+
+    run(scenario)

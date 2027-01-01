@@ -181,6 +181,8 @@ class Gateway(Speech, Routing, Questions, UserPause, BarControl, Front):
         self.bar: BarProcess | None = None
         # Cleans up the words that the input box under the bar shows next.
         self.cleaning: asyncio.Task[None] | None = None
+        # Numbers what the user said, and which of it the input box has: a slow reading of older words leaves newer ones there.
+        self.words_turn = self.box_turn = 0
         self.bar_cleanup: asyncio.Task | None = None
         # In browser mode: the pages on this computer, oldest first; the bar opens the microphone of the first.
         self.local_pages: list[WebSocket] = []
@@ -209,6 +211,7 @@ class Gateway(Speech, Routing, Questions, UserPause, BarControl, Front):
             maxlen=WAITING_REQUESTS
         )
         self.offer: tuple[WaitingRequest, float] | None = None
+        self.finding_requests: set[asyncio.Task[None]] = set()
         # The question that was open when the user began to speak: a yes to anything else must not start a request.
         self.speech_offer: tuple[WaitingRequest, float] | None = None
         self.pending: asyncio.Task | None = None
@@ -421,6 +424,8 @@ class Gateway(Speech, Routing, Questions, UserPause, BarControl, Front):
         return True
 
     def clear_waiting(self) -> None:
+        for reading in self.finding_requests:
+            reading.cancel()
         self.waiting.clear()
         self.offer = self.speech_offer = None
 
@@ -551,10 +556,9 @@ class Gateway(Speech, Routing, Questions, UserPause, BarControl, Front):
             pass
         if event["type"] in DIAGNOSTIC_EVENTS:
             return
-        if event["type"] in ("task", "question_answered") and self.cleaning is not None:
+        if event["type"] in ("task", "question_answered"):
             # These words are newer.
-            self.cleaning.cancel()
-            self.cleaning = None
+            self.drop_cleaning()
         else:
             pass
         if event["type"] == "task":
