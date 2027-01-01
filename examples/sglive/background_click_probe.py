@@ -21,6 +21,7 @@ import threading
 import time
 
 import AppKit
+import ApplicationServices as AX
 import Quartz as Q
 
 PAGE = b"""<!doctype html><title>SGLive probe</title><style>body{font:20px sans-serif;margin:20px}button{width:260px;height:70px}
@@ -138,15 +139,29 @@ def activate_inside(pid, window, on):
     post_record(process, record)
 
 
+def make_key(pid, window):
+    """The window takes the keys sent to its app. The keys of the user still go to the app in front."""
+    process = (ctypes.c_uint8 * 8)()
+    process_for_pid(pid, process)
+    for kind in (1, 2):
+        record = (ctypes.c_uint8 * 0xF8)()
+        record[0x04], record[0x08], record[0x3A] = 0xF8, kind, 0x10
+        record[0x20:0x30] = [0xFF] * 16
+        record[0x3C:0x40] = list(window.to_bytes(4, "little"))
+        post_record(process, record)
+
+
+def counts_as_active(pid):
+    app = AX.AXUIElementCreateApplication(pid)
+    return bool(AX.AXUIElementCopyAttributeValue(app, "AXFrontmost", None)[1])
+
+
 def click(how, pid, at):
     window, left, top = window_of(pid)
     local, gesture = (at[0] - left, at[1] - top), time.time_ns() % 10**9
-    if how == "skylight+active":
-        activate_inside(pid, window, True)
-        time.sleep(0.05)
     send(how, pid, mouse(Q.kCGEventMouseMoved, at), window, local, gesture, 0, 2)
     time.sleep(0.015)
-    if how in ("skylight+primer", "skylight+active"):
+    if how not in ("public", "skylight"):
         far = (-10000.0, -10000.0)
         down = mouse(Q.kCGEventLeftMouseDown, (-1, -1))
         send(how, pid, down, window, far, gesture, 1, 1)
@@ -158,9 +173,6 @@ def click(how, pid, at):
     send(how, pid, mouse(Q.kCGEventLeftMouseDown, at), window, local, gesture, 1, 3)
     time.sleep(0.005)
     send(how, pid, mouse(Q.kCGEventLeftMouseUp, at), window, local, gesture, 1, 3)
-    if how == "skylight+active":
-        time.sleep(0.05)
-        activate_inside(pid, window, False)
 
 
 def type_text(pid, text):
@@ -184,7 +196,7 @@ def scroll(how, pid, at):
 
 
 def act(kind, how, pid, number):
-    """Whether the page took the action, the pointer went to the target, and the front app changed."""
+    """Whether the page took the action, the app counted as active, the pointer went to the target, and the front app changed."""
     other = AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(
         "com.apple.finder"
     )[0]
@@ -194,6 +206,14 @@ def act(kind, how, pid, number):
     at = before["at"][{"click": "b", "type": "i", "scroll": "list"}[kind]]
     near = lambda: math.dist(pointer(), at) < 3
     was_near = near()
+    window = window_of(pid)[0]
+    if how in ("skylight+active", "skylight+key"):
+        activate_inside(pid, window, True)
+        time.sleep(0.15)
+    if how == "skylight+key":
+        make_key(pid, window)
+        time.sleep(0.15)
+    active = counts_as_active(pid)
     if kind == "click":
         click(how, pid, at)
     elif kind == "scroll":
@@ -204,14 +224,16 @@ def act(kind, how, pid, number):
         type_text(pid, f"{number},")
     moved = near() and not was_near
     time.sleep(0.5)
+    focus = front().processIdentifier() != in_front
+    if how in ("skylight+active", "skylight+key"):
+        activate_inside(pid, window, False)
     if kind == "click":
         taken = state["clicks"] - before["clicks"]
     elif kind == "scroll":
         taken = int(state["top"] != before["top"])
     else:
         taken = int(state["text"] == before["text"] + f"{number},")
-    focus = front().processIdentifier() != in_front
-    return taken, moved, focus
+    return taken, active, moved, focus
 
 
 def main():
@@ -248,11 +270,15 @@ def main():
             time.sleep(0.2)
         time.sleep(1)
         print("macOS", platform.mac_ver()[0], platform.machine())
-        print("action how rounds taken twice pointer_moved front_changed")
+        print("action how rounds taken twice app_active pointer_moved front_changed")
         for kind in ("click", "type", "scroll"):
-            for how in ("public", "skylight", "skylight+primer", "skylight+active"):
-                if kind == "scroll" and how not in ("public", "skylight"):
-                    continue
+            for how in (
+                "public",
+                "skylight",
+                "skylight+primer",
+                "skylight+active",
+                "skylight+key",
+            ):
                 results = [
                     act(kind, how, browser.pid, n) for n in range(options.rounds)
                 ]
@@ -260,10 +286,11 @@ def main():
                     kind,
                     how,
                     options.rounds,
-                    sum(taken > 0 for taken, _, _ in results),
-                    sum(taken > 1 for taken, _, _ in results),
-                    sum(moved for _, moved, _ in results),
-                    sum(focus for _, _, focus in results),
+                    sum(taken > 0 for taken, _, _, _ in results),
+                    sum(taken > 1 for taken, _, _, _ in results),
+                    sum(active for _, active, _, _ in results),
+                    sum(moved for _, _, moved, _ in results),
+                    sum(focus for _, _, _, focus in results),
                     flush=True,
                 )
         print("clicks trusted", state["trusted"], "of", state["clicks"])
