@@ -1,9 +1,12 @@
 """Can SGLive click, type and scroll in a Chrome window behind another app, without the user's pointer or focus?
 
 Run on a Mac, with a Python that has pyobjc (Quartz, AppKit) and Accessibility permission:
-    python background_click_probe.py [--rounds 20] [--browser "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
+    python background_click_probe.py [--rounds 20] [--unicode] [--browser "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"]
 It opens its own Chrome with an empty profile on a page of its own (127.0.0.1), puts Finder in front, and acts only on that
 page. Use the mouse as usual meanwhile. Nothing else is clicked, and nothing is recorded but the counts it prints.
+
+With --unicode, each typing round includes Chinese and an emoji. The test field moves the caret to
+the end on click so a long string from earlier rounds does not turn the next append into a middle edit.
 
 The event fields follow trycua/cua's cua-driver (MIT).
 """
@@ -27,6 +30,7 @@ import Quartz as Q
 PAGE = b"""<!doctype html><title>SGLive probe</title><style>body{font:20px sans-serif;margin:20px}button{width:260px;height:70px}
 #list{height:200px;overflow:auto;border:1px solid}#list p{height:60px}</style><button id=b>Click me</button><p><input id=i size=30>
 <div id=list></div><script>for(let n=0;n<200;n++)list.insertAdjacentHTML('beforeend','<p>row '+n+'</p>');
+if(location.search==='?unicode')i.onclick=()=>i.setSelectionRange(i.value.length,i.value.length);
 let s={clicks:0,trusted:0,activated:0,text:'',top:0};b.onclick=e=>{s.clicks++;s.trusted+=e.isTrusted;s.activated+=navigator.userActivation.isActive};
 let at=e=>{let r=e.getBoundingClientRect(),x=(outerWidth-innerWidth)/2,y=outerHeight-innerHeight;return[screenX+x+r.x+r.width/2,screenY+y+r.y+r.height/2]};
 setInterval(()=>{s.text=i.value;s.top=list.scrollTop;s.at={b:at(b),i:at(i),list:at(list)};s.width=innerWidth;
@@ -177,10 +181,11 @@ def click(how, pid, at):
 
 def type_text(pid, text):
     for character in text:
+        length = len(character.encode("utf-16-le")) // 2
         for is_down in (True, False):
             event = Q.CGEventCreateKeyboardEvent(None, 0, is_down)
             Q.CGEventSetFlags(event, 0)
-            Q.CGEventKeyboardSetUnicodeString(event, 1, character)
+            Q.CGEventKeyboardSetUnicodeString(event, length, character)
             Q.CGEventPostToPid(pid, event)
         time.sleep(0.01)
 
@@ -195,7 +200,7 @@ def scroll(how, pid, at):
     send(how, pid, event, window, local, gesture)
 
 
-def act(kind, how, pid, number):
+def act(kind, how, pid, text):
     """Whether the page took the action, the app counted as active, the pointer went to the target, and the front app changed."""
     other = AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(
         "com.apple.finder"
@@ -221,7 +226,7 @@ def act(kind, how, pid, number):
     else:
         click(how, pid, at)
         time.sleep(0.1)
-        type_text(pid, f"{number},")
+        type_text(pid, text)
     moved = near() and not was_near
     time.sleep(0.5)
     focus = front().processIdentifier() != in_front
@@ -232,7 +237,7 @@ def act(kind, how, pid, number):
     elif kind == "scroll":
         taken = int(state["top"] != before["top"])
     else:
-        taken = int(state["text"] == before["text"] + f"{number},")
+        taken = int(state["text"] == before["text"] + text)
     return taken, active, moved, focus
 
 
@@ -243,7 +248,14 @@ def main():
         "--browser",
         default="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     )
+    parser.add_argument(
+        "--unicode",
+        action="store_true",
+        help="Include both one- and two-unit UTF-16 characters in each typing round",
+    )
     options = parser.parse_args()
+    suffix = "?unicode" if options.unicode else ""
+    prefix = "中文🙂" if options.unicode else ""
     if not Q.CGPreflightPostEventAccess():
         raise SystemExit(
             "Allow Accessibility for this terminal in System Settings first, then run it again"
@@ -259,7 +271,7 @@ def main():
             "--no-default-browser-check",
             "--window-position=200,120",
             "--window-size=900,700",
-            f"http://127.0.0.1:{server.server_port}/",
+            f"http://127.0.0.1:{server.server_port}/{suffix}",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -280,7 +292,8 @@ def main():
                 "skylight+key",
             ):
                 results = [
-                    act(kind, how, browser.pid, n) for n in range(options.rounds)
+                    act(kind, how, browser.pid, f"{prefix}{n},")
+                    for n in range(options.rounds)
                 ]
                 print(
                     kind,
