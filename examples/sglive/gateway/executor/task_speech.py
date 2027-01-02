@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
+from functools import reduce
 
 from gateway.executor.actions import (
     RISKY,
@@ -45,6 +46,38 @@ SELECTION = (
 QUOTE = re.compile(r'["“”‘「」『』]|(?<!\w)’|’(?!\w)')
 
 
+# Where the user paused inside the request and the task began with its first half.
+REST_RULE = (
+    "\nThe user said this right after the request, with only a pause in between, so it is most likely the rest of the "
+    "request. What it asks for belongs to the task: retain it. Retain none only if it is plainly said to someone else."
+)
+# The most words of that which two transcripts can share, and one of Chinese is a character.
+OVERLAP_WORDS = 5
+WORD = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]|[^\W_\u3040-\u30ff\u4e00-\u9fff]+")
+
+
+def put_after(before: str, after: str) -> str:
+    """Two transcripts of parts on both sides of a pause. A word that both have was said twice."""
+    if before and after and max(before[-1], after[0]) < "\u2e80":
+        return f"{before} {after}"
+    else:
+        return before + after
+
+
+def join_parts(before: str, after: str) -> str:
+    """Two transcripts of parts that overlap, with the words of both only once, as the second one has them."""
+    old, new = list(WORD.finditer(before)), list(WORD.finditer(after))
+    for count in range(min(OVERLAP_WORDS, len(old), len(new)), 0, -1):
+        if [word[0].lower() for word in old[-count:]] == [
+            word[0].lower() for word in new[:count]
+        ]:
+            before = before[: old[-count].start()].rstrip()
+            break
+        else:
+            pass
+    return put_after(before, after)
+
+
 def sentences(words: str) -> list[str]:
     # Note (Zihao Wang): keep a quote together with the words that say who said it.
     if QUOTE.search(words):
@@ -71,6 +104,9 @@ def can_continue(action: Mapping[str, str | int | float]) -> bool:
             "progress",
         ) and not action.get("modifiers")
 
+
+# Characters. People who talk on beside a task would fill the request.
+MOST_PASSED_OVER = 300
 
 PlannedClick = tuple[dict[str, str | int], str]
 
@@ -144,6 +180,14 @@ class TaskSpeech:
     # Note (XXXXRT666): a typed request that resumes a pause counts for routing even before the next step.
     pending_typed_requests: set[int] = field(default_factory=set)
     shown_requests: list[tuple[str, bool]] = field(default_factory=list)
+    # Note (Jiaxin Deng): a request with a pause in it came as two halves, and neither alone was for SGLive. So the words
+    # just passed over are read again with the ones that go on from them, as one.
+    passed_over: str = ""
+    goes_on: bool = False
+    is_rest: bool = False
+    joined: set[int] = field(default_factory=set)
+    # The words of a line that were not passed over before, by that line.
+    new_words: dict[str, str] = field(default_factory=dict)
     corrections: list[str] = field(default_factory=list)
     # The words that the last reply took as corrections and those that it dismissed, until the user is told.
     verdict: tuple[list[str], list[str]] | None = None
@@ -200,10 +244,10 @@ class TaskSpeech:
     async def collect(self, understood: asyncio.Event) -> None:
         # Note (Zihao Wang): a protected step retried in every short pause can use up all the steps without acting.
         while self.pending and not self.revised:
-            count = len(self.pending)
+            heard = list(self.pending)
             await asyncio.sleep(self.pause_seconds)
             await understood.wait()
-            if count == len(self.pending):
+            if heard == self.pending:
                 return
             else:
                 pass
@@ -217,8 +261,33 @@ class TaskSpeech:
         # Note (Zihao Wang): the matching final can clear observed while the model is still choosing the new button.
         self.revised_choice = bool(self.revised and self.preview)
         self.observed = self.preview
+        # A typed request is whole, and words spoken after it are not the rest of it.
+        is_spoken = bool(self.shown) and self.shown_requests[-1:] == [
+            (self.shown[-1], False)
+        ]
+        if self.pending and self.goes_on and (self.passed_over or is_spoken):
+            new = self.pending[0]
+            if self.passed_over:
+                self.pending[0] = put_after(self.passed_over, new)
+                self.new_words[self.pending[0]] = new
+            else:
+                before = self.shown.pop()
+                self.pending[0] = put_after(before, new)
+                if before in self.new_words:
+                    self.new_words[self.pending[0]] = put_after(
+                        self.new_words.pop(before), new
+                    )
+                else:
+                    pass
+                self.shown_requests.pop()
+            self.joined.add(0)
+        else:
+            pass
+        self.passed_over, self.goes_on = (
+            "" if self.pending else self.passed_over
+        ), False
         for index, words in enumerate(self.pending):
-            parts = sentences(words)
+            parts = [words] if index in self.joined else sentences(words)
             self.shown.extend(parts)
             if index in self.pending_typed_requests:
                 self.shown_requests.append((words, True))
@@ -226,6 +295,7 @@ class TaskSpeech:
                 self.shown_requests.extend((part, False) for part in parts)
         self.pending.clear()
         self.pending_typed_requests.clear()
+        self.joined.clear()
         self.revised = False
         task = ""
         if self.recheck:
@@ -289,6 +359,10 @@ class TaskSpeech:
             )
         else:
             pass
+        if self.is_rest and self.shown:
+            task += REST_RULE
+        else:
+            pass
         if self.preview:
             task += "\nSpeech still in progress: " + json.dumps(
                 self.preview, ensure_ascii=False
@@ -335,6 +409,20 @@ class TaskSpeech:
         else:
             return []
 
+    def hear(self, words: str, goes_on: bool) -> None:
+        last = len(self.pending) - 1
+        if goes_on and self.pending and last not in self.pending_typed_requests:
+            self.pending[last] = put_after(self.pending[last], words)
+            self.joined.add(last)
+        else:
+            self.goes_on = goes_on if not self.pending else self.goes_on
+            self.pending.append(words)
+
+    def pass_over(self) -> None:
+        # Note (Jiaxin Deng): all of them, not only the last. With the last alone Qwen4-35B got fewer changes right, and
+        # took more talk for one, as the words before show whom it is for.
+        self.passed_over = reduce(put_after, self.shown, "")[-MOST_PASSED_OVER:]
+
     def remember(self, reply: str) -> bool:
         """Return whether the reply explicitly dismissed the new words."""
         # Note (Zihao Wang): a reply can pick the right value and cite the wrong sentence number.
@@ -344,7 +432,10 @@ class TaskSpeech:
             self.revised_choice = False
             self.check_progress = False
             self.verdict = [], list(self.shown)
+            self.pass_over()
+            self.is_rest = False
             self.shown.clear()
+            self.new_words.clear()
             return True
         elif not first.startswith(("retain [", 'retain "')):
             return False
@@ -368,6 +459,7 @@ class TaskSpeech:
         else:
             pass
         selected: set[str] = set()
+        whole: set[str] = set()
         for quote in quotes:
             if not isinstance(quote, str) or not quote.strip():
                 return False
@@ -377,6 +469,11 @@ class TaskSpeech:
                 return False
             else:
                 selected.update(matches)
+                whole |= {
+                    words
+                    for words in matches
+                    if quote not in self.new_words.get(words, "")
+                }
         if selected:
             self.total = (
                 int(suffix.removeprefix("total ")) if suffix and self.clicks else None
@@ -386,10 +483,26 @@ class TaskSpeech:
             pass
         self.revised_choice = bool(selected) and self.total is None
         self.check_progress &= self.revised_choice
-        accepted = [words for words in self.shown if words in selected]
+        # Note (Jiaxin Deng): a quote from the new words alone does not bring back what was passed over as talk.
+        taken = {
+            words: words if words in whole else self.new_words.get(words, words)
+            for words in self.shown
+            if words in selected
+        }
+        accepted = list(taken.values())
+        self.shown_requests = [
+            (words if typed else taken.get(words, words), typed)
+            for words, typed in self.shown_requests
+        ]
         self.verdict = accepted, [
             words for words in self.shown if words not in selected
         ]
         self.corrections.extend(accepted)
+        if accepted:
+            self.passed_over = ""
+        else:
+            self.pass_over()
+        self.is_rest = False
         self.shown.clear()
+        self.new_words.clear()
         return False
